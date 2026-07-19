@@ -1,0 +1,13 @@
+# Reference in-process harness: full telemetry fidelity (pydantic-ai spans
+# light up via Logfire; see docs/09-observability.md).
+[solver]
+id = "code-puppy-default"
+kind = "cli"
+command = ["code-puppy", "-p", "{prompt}"]
+workdir = "{workspace}"
+timeout_seconds = 3600
+telemetry_fidelity = "full"
+anchor = false
+
+[solver.env]
+# provider keys injected at launch, never baked into images

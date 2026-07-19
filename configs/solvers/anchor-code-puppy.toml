@@ -1,0 +1,13 @@
+# Anchor solver: FROZEN harness + model config, runs in every batch for
+# rating calibration (docs/07-scoring-and-ratings.md). Do not upgrade this
+# config; add a new anchor file instead.
+[solver]
+id = "anchor-code-puppy-v1"
+kind = "cli"
+command = ["code-puppy", "-p", "{prompt}", "--model", "gpt-5"]
+workdir = "{workspace}"
+timeout_seconds = 3600
+telemetry_fidelity = "full"
+anchor = true
+
+[solver.env]

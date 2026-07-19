@@ -1,0 +1,12 @@
+# External out-of-process harness: wrapper-span telemetry only (fidelity
+# "external"); may self-report usage via .puppy-bench-usage.json.
+[solver]
+id = "claude-code"
+kind = "cli"
+command = ["claude", "-p", "{prompt}", "--dangerously-skip-permissions"]
+workdir = "{workspace}"
+timeout_seconds = 3600
+telemetry_fidelity = "external"
+anchor = false
+
+[solver.env]

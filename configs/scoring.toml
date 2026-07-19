@@ -1,0 +1,18 @@
+# Component score weights (docs/07-scoring-and-ratings.md, issue #13).
+# Weights are config, not code - tune with data.
+
+[weights]
+detection = 0.2
+repair = 0.5
+no_collateral = 0.2
+precision = 0.1
+
+[precision]
+# Churn up to (grace_ratio x manifest hunk span) is free; beyond that the
+# precision score decays linearly to 0 at (grace_ratio + decay_span) x need.
+grace_ratio = 3.0
+decay_span = 6.0
+
+[credit]
+# Self-mod budget economy (docs/08-self-modification.md).
+base_chars = 200

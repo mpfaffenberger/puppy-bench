@@ -1,0 +1,75 @@
+"""JUnit parsing, discovery, flakiness quarantine (issue #20 <- #6)."""
+
+from pathlib import Path
+
+from puppy_bench.sandbox.test_runner import (
+    SuiteResult,
+    TestRecord,
+    _with_junit,
+    discover_test_command,
+    parse_junit,
+    quarantine_flaky,
+)
+
+JUNIT = """<?xml version="1.0"?>
+<testsuites>
+  <testsuite name="pytest">
+    <testcase classname="tests.test_a" name="test_ok"/>
+    <testcase classname="tests.test_a" name="test_bad">
+      <failure message="boom"/>
+    </testcase>
+    <testcase classname="tests.test_a" name="test_skip">
+      <skipped/>
+    </testcase>
+  </testsuite>
+</testsuites>
+"""
+
+
+def test_parse_junit_pass_fail_skip():
+    records = parse_junit(JUNIT)
+    by_id = {r.test_id: r for r in records}
+    assert by_id["tests.test_a::test_ok"].passed
+    assert not by_id["tests.test_a::test_bad"].passed
+    assert by_id["tests.test_a::test_bad"].message == "boom"
+    assert "tests.test_a::test_skip" not in by_id  # neither pass nor fail
+
+
+def test_discover_from_ci_workflow(tmp_path: Path):
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "ci.yml").write_text(
+        "steps:\n  - run: |\n      python -m pytest tests -x --cov=pkg\n"
+    )
+    cmd = discover_test_command(tmp_path)
+    assert cmd[:2] == ["sh", "-c"]
+    assert "pytest" in cmd[2] and "--cov" not in cmd[2]
+
+
+def test_discover_falls_back_to_conventions(tmp_path: Path):
+    (tmp_path / "tests").mkdir()
+    assert discover_test_command(tmp_path) == ["python", "-m", "pytest", "tests"]
+    assert discover_test_command(tmp_path / "tests") == ["python", "-m", "pytest"]
+
+
+def test_with_junit_handles_both_command_shapes():
+    assert _with_junit(["python", "-m", "pytest"], "j.xml")[-1] == "--junitxml=j.xml"
+    sh = _with_junit(["sh", "-c", "pytest tests"], "j.xml")
+    assert sh[2].endswith("--junitxml=j.xml")
+
+
+def _suite(outcomes: dict[str, bool]) -> SuiteResult:
+    return SuiteResult(records=[TestRecord(k, v) for k, v in outcomes.items()])
+
+
+def test_quarantine_flaky_detects_flips_and_disappearances():
+    runs = [
+        _suite({"a": True, "b": True, "c": True}),   # b flips below
+        _suite({"a": True, "b": False, "c": True}),
+        _suite({"a": True, "b": True}),               # c disappears
+    ]
+    assert quarantine_flaky(runs) == {"b", "c"}
+
+
+def test_quarantine_needs_multiple_runs():
+    assert quarantine_flaky([_suite({"a": True})]) == set()

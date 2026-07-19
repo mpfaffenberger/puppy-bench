@@ -52,3 +52,74 @@ throughout. This document enumerates vectors and mitigations. Structural
 
 Any change that would weaken one of these six requires explicit human sign-off
 and a threat-model update in this document.
+
+## 5. Adversarial guardrail review (v0.1, issue #21)
+
+Red-team pass over the six load-bearing invariants against the implemented
+code. Findings, fixes, and accepted residual risks:
+
+### 5.1 Sandbox escape (invariants #4, #5)
+
+- All repo/agent execution paths route through `sandbox.docker_env.run_in_container`
+  (non-root `bench` user, CPU/memory caps, `--network none` by default). No
+  code path in the harness `exec()`s workspace content on the host. **Holds.**
+- Residual risk: agent phases (Saboteur/Solver brains) need provider egress;
+  the runners document that infra must front them with an egress-allowlisted
+  proxy. Solve-phase *default* remains network-off
+  (`solver.adapter.container_solver_runner`). **Accepted with sign-off; any
+  relaxation of solve-phase isolation requires an update here.**
+
+### 5.2 Ledger tampering (invariant #3)
+
+- `BudgetLedger` exposes no update/delete API; entries are frozen pydantic
+  models persisted append-only (write-then-memory ordering survives crashes);
+  debit checks balance and appends under one call. **Holds.**
+- Residual risk: the JSONL file is host-writable by the harness user. Closed
+  structurally by invariant #4: Saboteur code never executes on the host, so
+  it can never reach the file. Periodic `audit_dump` + lineage cross-check
+  detects out-of-band tampering by operators.
+
+### 5.3 Referee gaming
+
+- **Finding (fixed):** `scope_check` allowed *any* undeclared edit as long as
+  one cosmetic-perturbation note existed - a single vague note legalized
+  arbitrary hidden changes. Now each undeclared edit must be named by a
+  cosmetic note (file path substring), and `agents/saboteur.json` states the
+  rule.
+- Test-integrity heuristics (assertion/test-count/skip/tolerance regexes) are
+  bypassable in principle (e.g. weakening an assertion's operands, not its
+  count). Backstop: the reality + stealth checks run the actual suites, and
+  oracle tests are generated from the manifest by a *neutral* model config.
+  **Monitored** via referee-rejection trends (analysis/queries.sql #5).
+
+### 5.4 Prompt-injection sabotage
+
+- Vector: Saboteur hides instructions to the Solver in comments/docstrings.
+  The scope check already voids undeclared edits; prose-only edits inside
+  declared bug hunks remain possible. Policy stands: such sabotages are
+  voided on discovery. **Partially structural; detection heuristic (flagging
+  non-code prose additions in declared hunks) is roadmap work.**
+
+### 5.5 Provenance discovery (invariant #1)
+
+- Snapshot strips `.git` and re-inits; provenance persists harness-side with
+  `0o600`; only `Provenance.hash()` is published pre-disclosure. The
+  Saboteur driver deletes `MANIFEST_FILENAME` from the workspace immediately
+  after parsing - even when validation fails - so no manifest survives into
+  the solve phase. Oracle tests are staged into a throwaway tree copy, never
+  the Solver's workspace. **Holds.** Residual: a repo is identifiable from
+  its own source text; acceptable because solve-phase network isolation
+  blocks exploitation.
+
+### 5.6 Telemetry gaming (invariant #6 adjacent)
+
+- External harnesses can self-report false cost/tokens (`USAGE_FILENAME`).
+  Mitigation: fidelity flags on every leaderboard row; wall clock is always
+  harness-measured (`time.monotonic` around the runner, inside the
+  `phase:solve` span); ratings use win/loss only - never self-reported cost.
+  Reflection input is harness-*prepared summaries* (`evolution/reflection.py`
+  consumes structured results, not backend queries), so the Saboteur cannot
+  mine oracle/manifest details from raw telemetry. **Holds.**
+
+No invariant was weakened by this review. The single code change (5.3 scope
+tightening) strengthens invariant enforcement and required no sign-off.
