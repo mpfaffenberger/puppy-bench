@@ -1,12 +1,10 @@
 """Per-instance Docker environments.
 
-Ref: docs/03-sandbox.md and issue #5.
+Ref: docs/03-sandbox.md and issues #5 / #24.
 
-- Python-only env detection: uv.lock > poetry.lock > Pipfile.lock >
-  requirements*.txt > bare pyproject.toml
-- Python version detection: pyproject.toml requires-python > .python-version >
-  CI workflow config > default
-- Cached image builds keyed on lockfile hash
+- Multi-ecosystem env detection (Python, Node/TS, Go, Rust) delegated to
+  the `ecosystems` registry - Python-first precedence for polyglot repos
+- Cached image builds keyed on lockfile hash + language + runtime version
 - Non-root user, CPU/memory caps, per-phase wall-clock timeouts
 - Fresh container per phase; network off except dependency install
 
@@ -17,117 +15,52 @@ instances (``EnvBuildError``).
 from __future__ import annotations
 
 import hashlib
-import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from puppy_bench.config import settings
+from puppy_bench.sandbox.ecosystems import (
+    EnvBuildError,
+    EnvSpec,
+    by_language,
+    detect_env,
+)
 
-DEFAULT_PYTHON = "3.12"
-
-
-class EnvBuildError(RuntimeError):
-    """Environment construction failed - reject and resample the instance."""
-
-
-@dataclass(frozen=True)
-class EnvSpec:
-    package_manager: str  # uv | poetry | pipenv | pip | bare
-    python_version: str
-    lockfile: str | None  # workspace-relative path used for cache keying
-
-
-# -- detection (pure, unit-testable) --------------------------------------
-
-_LOCKFILE_PRECEDENCE: list[tuple[str, str]] = [
-    ("uv.lock", "uv"),
-    ("poetry.lock", "poetry"),
-    ("Pipfile.lock", "pipenv"),
+__all__ = [
+    "ContainerResult",
+    "EnvBuildError",
+    "EnvSpec",
+    "build_image",
+    "detect_env",
+    "image_tag",
+    "render_dockerfile",
+    "run_in_container",
 ]
 
 
-def detect_package_manager(workspace: Path) -> tuple[str, str | None]:
-    for lockfile, manager in _LOCKFILE_PRECEDENCE:
-        if (workspace / lockfile).exists():
-            return manager, lockfile
-    reqs = sorted(p.name for p in workspace.glob("requirements*.txt"))
-    if reqs:
-        return "pip", reqs[0]
-    if (workspace / "pyproject.toml").exists():
-        return "bare", "pyproject.toml"
-    raise EnvBuildError("no recognizable Python packaging metadata")
-
-
-_PY_REQ_RE = re.compile(r"requires-python\s*=\s*[\"']([^\"']+)[\"']")
-_PY_VER_RE = re.compile(r"(3\.\d{1,2})")
-
-
-def detect_python_version(workspace: Path) -> str:
-    pyproject = workspace / "pyproject.toml"
-    if pyproject.exists():
-        m = _PY_REQ_RE.search(pyproject.read_text(errors="ignore"))
-        if m:
-            v = _PY_VER_RE.search(m.group(1))
-            if v:
-                return v.group(1)
-    version_file = workspace / ".python-version"
-    if version_file.exists():
-        v = _PY_VER_RE.search(version_file.read_text())
-        if v:
-            return v.group(1)
-    ci_dir = workspace / ".github" / "workflows"
-    if ci_dir.is_dir():
-        for wf in ci_dir.glob("*.y*ml"):
-            m = re.search(r"python-version:\s*[\"']?(3\.\d{1,2})", wf.read_text(errors="ignore"))
-            if m:
-                return m.group(1)
-    return DEFAULT_PYTHON
-
-
-def detect_env(workspace: Path) -> EnvSpec:
-    manager, lockfile = detect_package_manager(workspace)
-    return EnvSpec(
-        package_manager=manager,
-        python_version=detect_python_version(workspace),
-        lockfile=lockfile,
-    )
-
-
 def image_tag(spec: EnvSpec, workspace: Path) -> str:
-    """Cache key: lockfile content hash (or pyproject) + python version."""
+    """Cache key: lockfile content hash + language + runtime version."""
     content = b""
     if spec.lockfile:
         content = (workspace / spec.lockfile).read_bytes()
-    digest = hashlib.sha256(content + spec.python_version.encode()).hexdigest()[:16]
-    return f"puppy-bench/env:{spec.package_manager}-{spec.python_version}-{digest}"
+    digest = hashlib.sha256(content + spec.runtime_version.encode()).hexdigest()[:16]
+    return (
+        f"puppy-bench/env:{spec.language}-{spec.package_manager}"
+        f"-{spec.runtime_version}-{digest}"
+    )
 
 
 # -- image build ----------------------------------------------------------
 
-_INSTALL_COMMANDS = {
-    "uv": (
-        "pip install uv && uv sync --frozen --no-install-project"
-        " || uv pip install --system -e . || true"
-    ),
-    "poetry": (
-        "pip install poetry && poetry config virtualenvs.create false"
-        " && poetry install --no-interaction || true"
-    ),
-    "pipenv": "pip install pipenv && pipenv install --system --deploy || true",
-    "pip": "pip install -r {lockfile} && pip install -e . || true",
-    "bare": "pip install -e . || true",
-}
-
-
 def render_dockerfile(spec: EnvSpec) -> str:
-    install = _INSTALL_COMMANDS[spec.package_manager].format(lockfile=spec.lockfile)
+    eco = by_language(spec.language)
     return f"""\
-FROM python:{spec.python_version}-slim
+FROM {eco.base_image(spec.runtime_version)}
 RUN useradd --create-home bench
 WORKDIR /workspace
 COPY . /workspace
-RUN pip install --no-cache-dir pytest && {install}
+RUN {eco.install_command(spec)}
 RUN chown -R bench:bench /workspace
 USER bench
 """

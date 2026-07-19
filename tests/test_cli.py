@@ -51,3 +51,24 @@ def test_export_batch_delegates(capsys, monkeypatch, tmp_path):
     monkeypatch.setattr(export_mod, "export_batch", fake_export)
     assert main(["export-batch", "b1"]) == 0
     assert str(out_file) in capsys.readouterr().out
+
+
+def test_close_window_and_disclose_flow(capsys, monkeypatch, tmp_path):
+    from puppy_bench.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    assert main(["close-window", "b1", "2025-06-01T00:00:00"]) == 0
+    assert "closes at 2025-06-01" in capsys.readouterr().out
+    # window not yet closed at --now -> nothing due
+    assert main(["disclose", "--now", "2025-05-01T00:00:00"]) == 0
+    assert "no eval windows due" in capsys.readouterr().out
+
+
+def test_publish_site_builds_to_out_dir(capsys, monkeypatch, tmp_path):
+    from puppy_bench.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
+    out = tmp_path / "public"
+    assert main(["publish-site", "--out", str(out)]) == 0
+    assert str(out) in capsys.readouterr().out
+    assert (out / "index.html").exists()

@@ -41,6 +41,50 @@ def _cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_when(raw: str | None):
+    from datetime import UTC, datetime
+
+    if raw is None:
+        return None
+    parsed = datetime.fromisoformat(raw)
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+
+
+def _cmd_close_window(args: argparse.Namespace) -> int:
+    from puppy_bench.publish.disclosure import record_window
+
+    closes_at = _parse_when(args.closes_at)
+    record_window(args.batch_id, closes_at)
+    print(f"eval window for {args.batch_id} closes at {closes_at.isoformat()}")
+    return 0
+
+
+def _cmd_disclose(args: argparse.Namespace) -> int:
+    from puppy_bench.publish.disclosure import disclose_batch, disclose_due
+
+    now = _parse_when(args.now)
+    paths = (
+        [disclose_batch(args.batch_id, now=now)]
+        if args.batch_id
+        else disclose_due(now)
+    )
+    if not paths:
+        print("no eval windows due for disclosure")
+    for path in paths:
+        print(f"disclosed -> {path}")
+    return 0
+
+
+def _cmd_site(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from puppy_bench.publish.site import build_site
+
+    out = build_site(out_dir=Path(args.out) if args.out else None)
+    print(f"site built -> {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="puppy-bench")
     parser.add_argument("--version", action="version", version=f"puppy-bench {__version__}")
@@ -55,6 +99,20 @@ def main(argv: list[str] | None = None) -> int:
     export = sub.add_parser("export-batch", help="export a batch's spans to parquet")
     export.add_argument("batch_id")
     export.set_defaults(fn=_cmd_export)
+
+    close = sub.add_parser("close-window", help="record when a batch's eval window closes")
+    close.add_argument("batch_id")
+    close.add_argument("closes_at", help="ISO timestamp (UTC assumed if naive)")
+    close.set_defaults(fn=_cmd_close_window)
+    disclose = sub.add_parser(
+        "disclose", help="publish instance provenance for closed eval windows"
+    )
+    disclose.add_argument("batch_id", nargs="?", help="specific batch (default: all due)")
+    disclose.add_argument("--now", help="override current time (ISO, for testing)")
+    disclose.set_defaults(fn=_cmd_disclose)
+    site = sub.add_parser("publish-site", help="build the static leaderboard site")
+    site.add_argument("--out", help="output directory (default: <data>/site)")
+    site.set_defaults(fn=_cmd_site)
 
     args = parser.parse_args(argv)
     return args.fn(args)

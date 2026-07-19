@@ -75,3 +75,15 @@ Per batch: JSON results + markdown leaderboard artifacts, rating deltas,
 significance annotations, and canned telemetry analyses
 (see [09-observability.md](09-observability.md)). Instance hashes published at
 batch time; instance contents only after the eval window closes.
+
+## Publication (`src/puppy_bench/publish/`, issue #26)
+
+- **Static site** (`publish/site.py`): renders every batch's leaderboard JSON
+  into dependency-free HTML (`puppy-bench publish-site`). Host it anywhere
+  static files go - no server, no framework.
+- **Post-window disclosure** (`publish/disclosure.py`): each batch's eval
+  window is registered (`puppy-bench close-window <batch> <iso>`); once it
+  closes, `puppy-bench disclose` verifies every private provenance record
+  against the hash published at batch time (tamper evidence) and emits a
+  public `disclosure.json` beside the leaderboard. The site shows hashes
+  only while a window is open, full provenance after disclosure.

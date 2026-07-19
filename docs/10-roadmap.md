@@ -91,16 +91,14 @@ Scope aggressively; a rejected instance is just resampled.
       lineage (#23: `src/puppy_bench/evolution/population.py`)
 - [x] Bug-class diversity pressure in the sabotage economy (#25:
       `src/puppy_bench/evolution/diversity.py`)
-- [ ] **Deferred** (#24): additional language ecosystems beyond Python.
-      v1 sandbox env detection is deliberately Python-only (uv/poetry/
-      pipenv/pip/bare) - the effort-sink note above applies doubly to
-      polyglot CI reconstruction. The seams are ready: `EnvSpec`,
-      `discover_test_command`, and JUnit parsing are language-agnostic
-      interfaces; adding an ecosystem means a new detector + Dockerfile
-      template, no orchestrator changes.
-- [ ] **Deferred** (#26): public leaderboard site + post-window instance
-      disclosure automation. Blocked on running real batches first;
-      `scoring/leaderboard.py` already emits the JSON + markdown artifacts
-      a static site would consume, and provenance stays hash-only until a
-      window closes (docs/02), so disclosure is a publishing task, not an
-      engine change.
+- [x] Additional language ecosystems beyond Python (#24:
+      `src/puppy_bench/sandbox/ecosystems.py`) - Node/TS, Go, and Rust
+      detection, images, install commands, test discovery, and JUnit
+      strategies behind one `Ecosystem` registry; Python-first precedence
+      for polyglot repos. Adding an ecosystem is one new subclass.
+- [x] Public leaderboard site + post-window instance disclosure automation
+      (#26: `src/puppy_bench/publish/`) - eval-window registry,
+      hash-verified `disclosure.json` publication (`puppy-bench
+      close-window` / `disclose`), and a dependency-free static site
+      (`puppy-bench publish-site`) that shows hashes only until a window
+      closes.

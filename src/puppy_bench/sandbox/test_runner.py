@@ -1,10 +1,12 @@
 """Test command discovery, JUnit parsing, and flakiness quarantine.
 
-Ref: docs/03-sandbox.md and issue #6.
+Ref: docs/03-sandbox.md and issues #6 / #24.
 
-- Discovery: parse .github/workflows for a pytest invocation; fall back to
-  pytest conventions.
+- Discovery: parse .github/workflows for the ecosystem's test invocation;
+  fall back to per-language conventions (`ecosystems` registry).
 - Structured results: JUnit XML parsed into per-test pass/fail records.
+  Ecosystems without a native JUnit emitter get a synthesized suite-level
+  record from the exit code, so downstream gating/scoring stays uniform.
 - Flakiness quarantine: run the suite N times (default 3) on the clean tree
   at snapshot time; any test whose outcome is non-deterministic is excluded
   from all gating and scoring for that instance.
@@ -12,7 +14,6 @@ Ref: docs/03-sandbox.md and issue #6.
 
 from __future__ import annotations
 
-import re
 import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from puppy_bench.config import settings
 from puppy_bench.sandbox.docker_env import run_in_container
+from puppy_bench.sandbox.ecosystems import by_language
 
 JUNIT_FILE = ".puppy-bench-junit.xml"
 
@@ -51,26 +53,20 @@ class SuiteResult:
 
 # -- discovery ------------------------------------------------------------
 
-_PYTEST_LINE_RE = re.compile(r"run:\s*\|?\s*(.*\bpytest\b[^\n]*)")
-
-
-def discover_test_command(workspace: Path) -> list[str]:
-    """Best-effort test command discovery. CI workflows first, conventions
-    second. Always returns *some* pytest invocation - existence of runnable
-    tests is validated by the flake-quarantine pass."""
+def discover_test_command(workspace: Path, language: str = "python") -> list[str]:
+    """Best-effort test command discovery. CI workflows first, per-language
+    conventions second. Always returns *some* invocation - existence of
+    runnable tests is validated by the flake-quarantine pass."""
+    eco = by_language(language)
     ci_dir = workspace / ".github" / "workflows"
     if ci_dir.is_dir():
         for wf in sorted(ci_dir.glob("*.y*ml")):
-            m = _PYTEST_LINE_RE.search(wf.read_text(errors="ignore"))
+            m = eco.test_line_re.search(wf.read_text(errors="ignore"))
             if m:
-                cmd = m.group(1).strip()
                 # strip CI-only noise like coverage upload flags
-                cmd = re.sub(r"--cov\S*", "", cmd).strip()
+                cmd = eco.strip_ci_noise(m.group(1).strip())
                 return ["sh", "-c", cmd]
-    for probe in ("tests", "test"):
-        if (workspace / probe).is_dir():
-            return ["python", "-m", "pytest", probe]
-    return ["python", "-m", "pytest"]
+    return eco.fallback_test_command(workspace)
 
 
 # -- junit parsing --------------------------------------------------------
@@ -100,10 +96,8 @@ def parse_junit(xml_text: str) -> list[TestRecord]:
 
 # -- execution ------------------------------------------------------------
 
-def _with_junit(command: list[str], junit_path: str) -> list[str]:
-    if command[:2] == ["sh", "-c"]:
-        return ["sh", "-c", f"{command[2]} --junitxml={junit_path}"]
-    return [*command, f"--junitxml={junit_path}"]
+def _with_junit(command: list[str], junit_path: str, language: str = "python") -> list[str]:
+    return by_language(language).junit_wrap(command, junit_path)
 
 
 def run_suite(
@@ -112,11 +106,12 @@ def run_suite(
     command: list[str],
     *,
     timeout_seconds: int | None = None,
+    language: str = "python",
 ) -> SuiteResult:
     junit_name = f"{JUNIT_FILE}.{uuid.uuid4().hex[:8]}"
     result = run_in_container(
         image,
-        _with_junit(command, junit_name),
+        _with_junit(command, junit_name, language),
         workspace,
         timeout_seconds=timeout_seconds or settings.gate_timeout_seconds,
     )
@@ -127,6 +122,17 @@ def run_suite(
             records = parse_junit(junit_path.read_text())
         finally:
             junit_path.unlink(missing_ok=True)
+    if not records:
+        # No JUnit output (ecosystem without an emitter, or the runner
+        # crashed pre-collection): synthesize one suite-level record so
+        # gating and scoring see a uniform shape.
+        records = [
+            TestRecord(
+                test_id="suite::exit",
+                passed=result.exit_code == 0,
+                message="synthesized from exit code (no JUnit output)",
+            )
+        ]
     return SuiteResult(records=records, exit_code=result.exit_code, timed_out=result.timed_out)
 
 
