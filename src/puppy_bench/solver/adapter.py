@@ -27,6 +27,7 @@ from pydantic import ValidationError
 
 from puppy_bench.config import settings
 from puppy_bench.models import DefectReport, SolverConfig, TaskInstance
+from puppy_bench.proxy_config import proxy_env
 from puppy_bench.sandbox.docker_env import ContainerResult, run_in_container
 from puppy_bench.telemetry import phase_span
 
@@ -201,13 +202,18 @@ def container_solver_runner(image: str) -> SolverRunner:
     egress-allowlisted proxy."""
 
     def run(command: list[str], workspace: Path, config: SolverConfig) -> ContainerResult:
+        env = dict(config.env)
+        if settings.llm_proxy_url:
+            env.update(proxy_env("solver", settings.llm_proxy_url))
         return run_in_container(
             image,
             command,
             workspace,
-            network=False,
+            # Proxy egress still requires a container network; the proxy is
+            # the allowlisted boundary and owns provider internet access.
+            network=bool(settings.llm_proxy_url),
             timeout_seconds=config.timeout_seconds or settings.solve_timeout_seconds,
-            env=config.env,
+            env=env,
         )
 
     return run

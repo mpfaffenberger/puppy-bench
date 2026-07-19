@@ -109,7 +109,7 @@ def test_image_tag_includes_language(tmp_path: Path):
 @pytest.mark.parametrize(
     ("files", "expected_from", "expected_install"),
     [
-        ({"uv.lock": ""}, "FROM python:3.12-slim", "uv sync"),
+        ({"uv.lock": ""}, "FROM python:3.12-slim", "uv pip install --system -e ."),
         ({"package-lock.json": "", "package.json": "{}"}, "FROM node:20-slim", "npm ci"),
         ({"go.mod": "module m\n\ngo 1.22\n"}, "FROM golang:1.22", "gotestsum"),
         ({"Cargo.toml": "[package]\n"}, "FROM rust:1.79-slim", "cargo fetch"),

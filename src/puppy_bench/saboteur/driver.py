@@ -32,6 +32,7 @@ from pydantic import ValidationError
 
 from puppy_bench.config import settings
 from puppy_bench.models import GateResult, SabotageManifest, TaskInstance
+from puppy_bench.proxy_config import proxy_env
 from puppy_bench.referee.gate import uncommitted_paths
 from puppy_bench.sandbox.docker_env import ContainerResult, run_in_container
 from puppy_bench.telemetry import phase_span
@@ -121,13 +122,16 @@ def container_agent_runner(
     """
 
     def run(command: list[str], workspace: Path) -> ContainerResult:
+        run_env = dict(env or {})
+        if settings.llm_proxy_url:
+            run_env.update(proxy_env("saboteur", settings.llm_proxy_url))
         return run_in_container(
             image,
             command,
             workspace,
             network=True,
             timeout_seconds=timeout_seconds or settings.sabotage_timeout_seconds,
-            env=env,
+            env=run_env,
         )
 
     return run

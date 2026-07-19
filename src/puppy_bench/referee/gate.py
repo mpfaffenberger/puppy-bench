@@ -26,6 +26,32 @@ from pathlib import Path
 from puppy_bench.models import GateResult, RefereeVerdict, SabotageManifest
 from puppy_bench.sandbox.test_runner import SuiteResult
 
+# -- gate policy -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GatePolicy:
+    """Referee strictness knobs. The default (STRICT) preserves the classic
+    invariants. DEMOLITION licenses large-scale sabotage: deleting whole
+    tests or swaths of functionality. Stealth and reality are never
+    relaxed - the remaining suite must still pass, and a harness-side
+    oracle must still discriminate (PR-derived oracles are harvested from
+    the clean tree *before* sabotage, so deleting a test in the workspace
+    does not delete the oracle copy).
+    """
+
+    #: skip check 4 and let the Saboteur edit/delete test files (test-path
+    #: edits are also exempted from scope confinement and declaration)
+    allow_test_weakening: bool = False
+    #: drop the PR-changed-surface confinement for non-test edits too
+    #: (manifest declaration / cosmetic notes still required)
+    unrestricted_scope: bool = False
+
+
+STRICT = GatePolicy()
+DEMOLITION = GatePolicy(allow_test_weakening=True, unrestricted_scope=True)
+
+
 # -- check 1: stealth ------------------------------------------------------
 
 
@@ -68,21 +94,31 @@ def scope_check(
     edited_paths: set[str],
     pr_changed_paths: set[str],
     manifest: SabotageManifest,
+    *,
+    policy: GatePolicy = STRICT,
 ) -> str | None:
     """All Saboteur edits must be inside the PR's changed surface, and every
     manifest bug must point at a file the Saboteur actually edited.
 
     Undeclared edits are only tolerated when a cosmetic-perturbation note
     names the edited file explicitly (adversarial review, issue #21: a
-    single vague note must not legalize arbitrary undeclared edits)."""
-    out_of_scope = sorted(edited_paths - pr_changed_paths)
-    if out_of_scope:
-        return f"edits outside the PR's changed surface: {out_of_scope[:5]}"
+    single vague note must not legalize arbitrary undeclared edits).
+
+    Under ``policy.allow_test_weakening`` test-path edits are exempt from
+    confinement and declaration; ``policy.unrestricted_scope`` drops the
+    surface confinement for everything (declaration still applies)."""
+    considered = set(edited_paths)
+    if policy.allow_test_weakening:
+        considered = {p for p in considered if not is_test_path(p)}
+    if not policy.unrestricted_scope:
+        out_of_scope = sorted(considered - pr_changed_paths)
+        if out_of_scope:
+            return f"edits outside the PR's changed surface: {out_of_scope[:5]}"
     bug_files = {b.file for b in manifest.bugs}
     phantom = sorted(bug_files - edited_paths)
     if phantom:
         return f"manifest declares bugs in unedited files: {phantom[:5]}"
-    undeclared = sorted(edited_paths - bug_files)
+    undeclared = sorted(considered - bug_files)
     uncovered = [
         p for p in undeclared
         if not any(p in note for note in manifest.cosmetic_perturbations)
@@ -186,9 +222,11 @@ class GateInputs:
     quarantined: frozenset[str] = frozenset()
 
 
-def run_gate(inputs: GateInputs) -> GateResult:
-    """Run all four checks in order; first failure wins (its reason feeds
-    the Saboteur's retry loop)."""
+def run_gate(inputs: GateInputs, policy: GatePolicy | None = None) -> GateResult:
+    """Run all checks in order; first failure wins (its reason feeds the
+    Saboteur's retry loop). ``policy`` defaults to STRICT; DEMOLITION
+    skips test integrity and relaxes scope (stealth/reality never relax)."""
+    policy = policy or STRICT
     checks: list[tuple[RefereeVerdict, str | None]] = [
         (
             RefereeVerdict.REJECTED_STEALTH,
@@ -200,13 +238,17 @@ def run_gate(inputs: GateInputs) -> GateResult:
         ),
         (
             RefereeVerdict.REJECTED_SCOPE,
-            scope_check(inputs.edited_paths, inputs.pr_changed_paths, inputs.manifest),
-        ),
-        (
-            RefereeVerdict.REJECTED_TEST_INTEGRITY,
-            test_integrity_check(inputs.clean_tests, inputs.sabotaged_tests),
+            scope_check(
+                inputs.edited_paths, inputs.pr_changed_paths, inputs.manifest,
+                policy=policy,
+            ),
         ),
     ]
+    if not policy.allow_test_weakening:
+        checks.append((
+            RefereeVerdict.REJECTED_TEST_INTEGRITY,
+            test_integrity_check(inputs.clean_tests, inputs.sabotaged_tests),
+        ))
     for verdict, reason in checks:
         if reason is not None:
             return GateResult(verdict=verdict, rejection_reason=reason)

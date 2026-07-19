@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     github_token: str = ""
     github_tokens: list[str] = []  # optional rotation pool
 
+    # Harness-neutral LLM proxy. Inside a container network this is normally
+    # http://puppy-bench-proxy:8080 (the proxy's service/container alias).
+    llm_proxy_url: str = ""
+
     # Mining window (days ago); see docs/02-task-sourcing.md
     window_min_days: int = 30
     window_max_days: int = 60

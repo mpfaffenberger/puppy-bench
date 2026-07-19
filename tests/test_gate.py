@@ -3,7 +3,9 @@
 from conftest import git, make_manifest
 from puppy_bench.models import RefereeVerdict
 from puppy_bench.referee.gate import (
+    DEMOLITION,
     GateInputs,
+    GatePolicy,
     collect_test_files,
     is_test_path,
     reality_check,
@@ -134,6 +136,54 @@ def test_run_gate_first_failure_wins_in_order():
     assert reality_fail.verdict is RefereeVerdict.REJECTED_REALITY
     scope_fail = run_gate(make_inputs(edited_paths={"pkg/core.py", "evil.py"}))
     assert scope_fail.verdict is RefereeVerdict.REJECTED_SCOPE
+
+
+# -- demolition policy (large deletions of tests/functionality) ------------
+
+def test_demolition_scope_exempts_test_edits():
+    """Deleting/editing tests outside the PR surface is licensed - but only
+    under the demolition policy; STRICT still rejects it."""
+    manifest = make_manifest()
+    edited = {"pkg/core.py", "tests/test_core.py"}
+    strict = scope_check(edited, {"pkg/core.py"}, manifest)
+    assert strict is not None and "tests/test_core.py" in strict
+    assert scope_check(edited, {"pkg/core.py"}, manifest, policy=DEMOLITION) is None
+
+
+def test_demolition_unrestricted_scope_still_requires_declaration():
+    """Out-of-surface functionality edits are allowed, but every non-test
+    edit must still be declared (no silent shadow edits)."""
+    manifest = make_manifest()  # declares only pkg/core.py
+    edited = {"pkg/core.py", "pkg/other.py"}
+    reason = scope_check(edited, {"pkg/core.py"}, manifest, policy=DEMOLITION)
+    assert reason is not None and "pkg/other.py" in reason
+
+
+def test_run_gate_demolition_skips_test_integrity():
+    inputs = make_inputs(
+        edited_paths={"pkg/core.py", "tests/test_core.py"},
+        clean_tests={"tests/test_core.py": BASE_TEST},
+        sabotaged_tests={},  # the whole test file was deleted
+    )
+    assert run_gate(inputs).verdict is RefereeVerdict.REJECTED_SCOPE
+    assert run_gate(inputs, policy=DEMOLITION).certified
+
+
+def test_run_gate_demolition_never_relaxes_stealth_or_reality():
+    stealth_fail = run_gate(
+        make_inputs(sabotaged_suite=suite([], ["u1"])), policy=DEMOLITION
+    )
+    assert stealth_fail.verdict is RefereeVerdict.REJECTED_STEALTH
+    reality_fail = run_gate(
+        make_inputs(oracle_sabotaged=suite(["o1"])), policy=DEMOLITION
+    )
+    assert reality_fail.verdict is RefereeVerdict.REJECTED_REALITY
+
+
+def test_default_policy_is_strict():
+    assert GatePolicy() == GatePolicy(
+        allow_test_weakening=False, unrestricted_scope=False
+    )
 
 
 def test_uncommitted_paths_and_collect_test_files(workspace):

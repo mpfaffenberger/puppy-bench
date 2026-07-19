@@ -25,13 +25,63 @@ response to exactly the capabilities that beat it.
 
 Scoring uses TrueSkill-style ratings over matches (both Solvers *and* Saboteur
 generations are rated players), with anchor solvers calibrating difficulty
-drift across time. Full telemetry - every tool call, every token, including
-Anthropic cache read/write accounting - flows through
+drift across time. Full telemetry - model requests/responses, tokens, cache accounting, and
+benchmark phase metadata - flows through
 [Logfire](https://logfire.pydantic.dev) and is SQL-queryable after the fact.
+
+## Bring any agent harness
+
+puppy-bench is **not tied to Code Puppy**. Solver definitions are declarative
+CLI commands, so the evaluated harness may be Claude Code, Codex, Aider,
+OpenHands, Code Puppy, or your cousin's 900-line Bash agent. If it can run in a
+container/workspace and its OpenAI- or Anthropic-compatible API base URL is
+configurable, it can be observed uniformly.
+
+A harness-neutral proxy sidecar exposes four role/protocol routes:
+
+```text
+/solver/openai/...       /solver/anthropic/...
+/saboteur/openai/...     /saboteur/anthropic/...
+```
+
+Set `PUPPY_BENCH_LLM_PROXY_URL=http://puppy-bench-proxy:8080` and production
+runners automatically inject `OPENAI_BASE_URL`, `OPENAI_API_BASE`,
+`ANTHROPIC_BASE_URL`, and `ANTHROPIC_API_URL`. Requests, responses, SSE streams,
+usage, model, protocol, and benchmark role are recorded as Logfire spans;
+credentials are forwarded but never attached to telemetry.
+
+```bash
+# Run directly.
+LOGFIRE_TOKEN=... puppy-bench proxy --host 0.0.0.0 --port 8080
+
+# Or run the supplied Python 3.14 sidecar with Podman (Docker syntax is the same).
+podman network create puppy-bench 2>/dev/null || true
+podman build -t puppy-bench-llm-proxy -f containers/llm-proxy.Dockerfile .
+podman run --rm --name puppy-bench-proxy --network puppy-bench \
+  -e LOGFIRE_TOKEN puppy-bench-llm-proxy
+export PUPPY_BENCH_LLM_PROXY_URL=http://puppy-bench-proxy:8080
+```
+
+Put agent containers on the same `puppy-bench` network. Only the proxy needs
+provider egress; agent API keys are forwarded, while authentication headers are
+excluded from Logfire attributes. Solver and Saboteur upstreams can be set
+independently with the `PUPPY_BENCH_PROXY_<ROLE>_<PROTOCOL>_UPSTREAM` variables.
+
+For Code Puppy, puppy-bench can generate a minimal role-local
+`extra_models.json` using its existing `custom_openai` or `custom_anthropic`
+model types. Mount that generated directory rather than your whole real
+`~/.code_puppy`; benchmark containers do not need your OAuth tokens, history,
+or plugins lounging around within biting distance.
+
+Harnesses with hard-coded provider hosts need their own adapter or an explicit
+MITM setup; puppy-bench does not install surprise TLS certificates because we
+are benchmark engineers, not raccoons committing wire fraud.
 
 ## Status
 
-**Design phase.** Nothing runs yet. The full design lives in [`docs/`](docs/):
+**Runnable prototype.** Unit, end-to-end lifecycle, real-container, live-agent,
+and real-GitHub flow components exist. The design and remaining hardening work
+live in [`docs/`](docs/):
 
 | Doc | Contents |
 |---|---|
@@ -50,9 +100,9 @@ Anthropic cache read/write accounting - flows through
 
 ## Stack
 
-Python / Docker / [code-puppy](https://github.com/mpfaffenberger/code_puppy)
-as the agent SDK (100+ providers) / Logfire for observability / TrueSkill for
-ratings.
+Python / OCI containers (Docker or Podman) / arbitrary CLI agent harnesses /
+OpenAI+Anthropic-compatible telemetry proxy / Logfire for observability /
+TrueSkill for ratings. Code Puppy is the reference harness, not a requirement.
 
 ## License
 

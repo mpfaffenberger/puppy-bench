@@ -103,9 +103,16 @@ _PY_REQ_RE = re.compile(r"requires-python\s*=\s*[\"']([^\"']+)[\"']")
 _PY_VER_RE = re.compile(r"(3\.\d{1,2})")
 
 _PY_INSTALL = {
+    # NOTE: deps must land in the SYSTEM python and the project must be an
+    # editable install: at runtime the host workspace is volume-mounted over
+    # /workspace, shadowing anything (e.g. a .venv) created there at build
+    # time. Editable finder hooks point back at /workspace, which resolves
+    # to the mounted tree - exactly what we want.
     "uv": (
-        "pip install uv && uv sync --frozen --no-install-project"
-        " || uv pip install --system -e . || true"
+        "pip install uv"
+        " && (uv export --frozen --no-hashes --no-emit-project -o /tmp/uv-req.txt"
+        " && uv pip install --system -r /tmp/uv-req.txt || true)"
+        " && uv pip install --system -e . || true"
     ),
     "poetry": (
         "pip install poetry && poetry config virtualenvs.create false"

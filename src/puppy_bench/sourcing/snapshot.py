@@ -39,6 +39,16 @@ def _run(args: list[str], cwd: Path | None = None) -> str:
     return proc.stdout.strip()
 
 
+def _run_bytes(args: list[str], cwd: Path | None = None) -> bytes:
+    """Byte-exact stdout: diffs must never be stripped or newline-translated
+    (a stripped trailing context line corrupts hunk counts)."""
+    proc = subprocess.run(args, cwd=cwd, capture_output=True)
+    if proc.returncode != 0:
+        stderr = proc.stderr.decode(errors="replace").strip()
+        raise SnapshotError(f"{' '.join(args)} failed: {stderr}")
+    return proc.stdout
+
+
 def strip_and_reinit(workspace: Path) -> None:
     """Erase history and re-init with a single pristine commit."""
     git_dir = workspace / ".git"
@@ -54,17 +64,19 @@ def strip_and_reinit(workspace: Path) -> None:
     )
 
 
-def apply_diff_uncommitted(workspace: Path, diff_text: str) -> None:
+def apply_diff_uncommitted(workspace: Path, diff_text: str | bytes) -> None:
     """Apply a unified diff to the workspace as uncommitted changes."""
+    data = diff_text.encode() if isinstance(diff_text, str) else diff_text
     proc = subprocess.run(
         ["git", "apply", "--whitespace=nowarn", "-"],
         cwd=workspace,
-        input=diff_text,
+        input=data,
         capture_output=True,
-        text=True,
     )
     if proc.returncode != 0:
-        raise SnapshotError(f"git apply failed: {proc.stderr.strip()}")
+        raise SnapshotError(
+            f"git apply failed: {proc.stderr.decode(errors='replace').strip()}"
+        )
 
 
 class SnapshotBuilder:
@@ -92,7 +104,7 @@ class SnapshotBuilder:
                 ["git", "merge-base", candidate.base_sha, candidate.head_sha],
                 cwd=clone_dir,
             )
-            diff_text = _run(
+            diff_text = _run_bytes(
                 ["git", "diff", merge_base, candidate.head_sha], cwd=clone_dir
             )
             _run(["git", "checkout", "-q", merge_base], cwd=clone_dir)

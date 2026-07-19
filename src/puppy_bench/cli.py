@@ -85,6 +85,13 @@ def _cmd_site(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_proxy(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    uvicorn.run("puppy_bench.llm_proxy:app", host=args.host, port=args.port)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="puppy-bench")
     parser.add_argument("--version", action="version", version=f"puppy-bench {__version__}")
@@ -113,6 +120,10 @@ def main(argv: list[str] | None = None) -> int:
     site = sub.add_parser("publish-site", help="build the static leaderboard site")
     site.add_argument("--out", help="output directory (default: <data>/site)")
     site.set_defaults(fn=_cmd_site)
+    proxy = sub.add_parser("proxy", help="run the harness-neutral LLM telemetry proxy")
+    proxy.add_argument("--host", default="0.0.0.0")
+    proxy.add_argument("--port", type=int, default=8080)
+    proxy.set_defaults(fn=_cmd_proxy)
 
     args = parser.parse_args(argv)
     return args.fn(args)

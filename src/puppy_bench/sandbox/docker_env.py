@@ -40,11 +40,15 @@ __all__ = [
 
 
 def image_tag(spec: EnvSpec, workspace: Path) -> str:
-    """Cache key: lockfile content hash + language + runtime version."""
+    """Cache key: lockfile content + runtime version + install recipe.
+    The recipe is part of the key so recipe fixes invalidate stale images."""
     content = b""
     if spec.lockfile:
         content = (workspace / spec.lockfile).read_bytes()
-    digest = hashlib.sha256(content + spec.runtime_version.encode()).hexdigest()[:16]
+    recipe = by_language(spec.language).install_command(spec).encode()
+    digest = hashlib.sha256(
+        content + spec.runtime_version.encode() + recipe
+    ).hexdigest()[:16]
     return (
         f"puppy-bench/env:{spec.language}-{spec.package_manager}"
         f"-{spec.runtime_version}-{digest}"
