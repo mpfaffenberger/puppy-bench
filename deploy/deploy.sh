@@ -4,6 +4,11 @@ set -euo pipefail
 REPO_URL="https://github.com/mpfaffenberger/puppy-bench.git"
 APP_DIR="/opt/puppy-bench"
 
+set -a
+# shellcheck disable=SC1091
+source /etc/puppy-bench.env
+set +a
+
 if [[ ! -d "$APP_DIR/.git" ]]; then
   git clone "$REPO_URL" "$APP_DIR"
 fi
