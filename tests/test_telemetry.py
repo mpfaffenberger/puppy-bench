@@ -4,6 +4,18 @@ from puppy_bench import telemetry
 from puppy_bench.telemetry import batch_span, bootstrap, match_span, phase_span
 
 
+def test_bootstrap_tolerates_missing_optional_pydantic_ai(monkeypatch):
+    monkeypatch.setattr(telemetry, "_configured", False)
+    monkeypatch.setattr(telemetry.logfire, "configure", lambda **kwargs: None)
+
+    def missing():
+        raise ImportError("pydantic_ai")
+
+    monkeypatch.setattr(telemetry.logfire, "instrument_pydantic_ai", missing)
+    bootstrap()
+    assert telemetry._configured
+
+
 def test_bootstrap_is_idempotent():
     bootstrap()
     assert telemetry._configured

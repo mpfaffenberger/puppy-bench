@@ -42,7 +42,13 @@ def bootstrap(environment: str | None = None) -> None:
         environment=environment or settings.environment,
         send_to_logfire=send or False,
     )
-    logfire.instrument_pydantic_ai()
+    # pydantic-ai is present inside Code Puppy harness environments, but it
+    # is deliberately not a core puppy-bench dependency (API/catalog workers
+    # don't need a whole agent SDK). Instrument it when available only.
+    try:
+        logfire.instrument_pydantic_ai()
+    except ImportError:
+        pass
     _configured = True
 
 
