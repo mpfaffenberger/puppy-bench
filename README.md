@@ -110,6 +110,27 @@ live in [`docs/`](docs/):
 | [10-roadmap](docs/10-roadmap.md) | Build phases |
 | [11-threat-model](docs/11-threat-model.md) | Gaming vectors and mitigations |
 
+## Hosted vetted-PR catalog
+
+A continuous worker on `code-puppy.dev` discovers active Python repositories
+with **100+ stars** (no ceiling), mines merged PR/issue pairs from the last
+0-60 days, then deep-vets candidates by rebuilding their environment and
+running the clean test suite in a container. Accepted PRs are stored in
+PostgreSQL and exposed through a read-only API:
+
+```text
+https://code-puppy.dev/api/bench/health
+https://code-puppy.dev/api/bench/v1/stats
+https://code-puppy.dev/api/bench/v1/repos?status=good
+https://code-puppy.dev/api/bench/v1/prs?status=good
+https://code-puppy.dev/api/bench/v1/prs/random?seed=42
+https://code-puppy.dev/api/bench/docs
+```
+
+`run_batch.py` consumes this catalog first and falls back to local prospecting
+or cold GitHub discovery while the pantry is warming. Pushes to `main` run the
+full test suite and deploy the API/worker through GitHub Actions.
+
 ## Stack
 
 Python / OCI containers (Docker or Podman) / arbitrary CLI agent harnesses /

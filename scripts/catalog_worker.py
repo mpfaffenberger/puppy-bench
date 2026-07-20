@@ -58,7 +58,7 @@ def cycle(token: str, *, discover_count: int, verify_budget: int) -> None:
         token,
         n=discover_count,
         seed=random.randrange(1 << 31),
-        stars=(settings.min_stars, 1_000_000_000),
+        stars=(settings.min_stars, None),
         pushed_within_days=settings.window_max_days,
         pages=5,
     )

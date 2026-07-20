@@ -33,28 +33,32 @@ class DiscoveryError(RuntimeError):
     pass
 
 
-def parse_star_range(raw: str) -> tuple[int, int]:
-    """'200..2000' -> (200, 2000). Validated because it lands in a query."""
+def parse_star_range(raw: str) -> tuple[int, int | None]:
+    """'200..2000' -> (200, 2000); '100..' -> (100, None)."""
     try:
         lo_s, hi_s = raw.split("..")
-        lo, hi = int(lo_s), int(hi_s)
+        lo = int(lo_s)
+        hi = int(hi_s) if hi_s else None
     except ValueError as exc:
-        raise DiscoveryError(f"bad star range {raw!r}; expected e.g. 200..2000") from exc
-    if lo < 0 or hi < lo:
+        raise DiscoveryError(
+            f"bad star range {raw!r}; expected e.g. 200..2000 or 100.."
+        ) from exc
+    if lo < 0 or (hi is not None and hi < lo):
         raise DiscoveryError(f"bad star range {raw!r}: need 0 <= lo <= hi")
     return lo, hi
 
 
 def build_query(
     *,
-    stars: tuple[int, int],
+    stars: tuple[int, int | None],
     language: str = "python",
     pushed_within_days: int = 60,
     now: datetime | None = None,
 ) -> str:
     since = ((now or datetime.now(UTC)) - timedelta(days=pushed_within_days)).date()
+    star_query = f"stars:{stars[0]}..{stars[1]}" if stars[1] is not None else f"stars:>={stars[0]}"
     return (
-        f"language:{language} stars:{stars[0]}..{stars[1]} "
+        f"language:{language} {star_query} "
         f"pushed:>={since.isoformat()} archived:false is:public"
     )
 
@@ -75,7 +79,7 @@ def discover_repos(
     *,
     n: int,
     seed: int,
-    stars: tuple[int, int] = (200, 2000),
+    stars: tuple[int, int | None] = (100, None),
     language: str = "python",
     pushed_within_days: int = 60,
     pages: int = 3,

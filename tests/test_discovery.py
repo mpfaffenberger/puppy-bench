@@ -19,6 +19,7 @@ NOW = datetime(2026, 7, 20, tzinfo=UTC)
 
 def test_parse_star_range():
     assert parse_star_range("200..2000") == (200, 2000)
+    assert parse_star_range("100..") == (100, None)
     for bad in ("2000..200", "abc", "200", "-1..5"):
         with pytest.raises(DiscoveryError):
             parse_star_range(bad)
@@ -29,6 +30,7 @@ def test_build_query_contains_band_window_and_hygiene():
     assert "stars:200..2000" in q
     assert "pushed:>=2026-05-21" in q
     assert "language:python" in q and "archived:false" in q
+    assert "stars:>=100" in build_query(stars=(100, None), now=NOW)
 
 
 def _fake_fetch(pool_pages: list[list[str]]):

@@ -24,6 +24,7 @@ Requires PUPPY_BENCH_GITHUB_TOKEN (falls back to `gh auth token`).
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 import time
@@ -313,6 +314,28 @@ def mine_candidates(repos: list[str], token: str) -> list[CandidatePR]:
     return [c for c in pool if passes_filters(c)]
 
 
+def catalog_candidates(url: str, *, limit: int = 200) -> list[CandidatePR]:
+    """Fetch pre-vetted PRs from the hosted catalog; failures are a soft
+    fallback because benchmark execution must not depend on one API."""
+    import httpx
+
+    try:
+        response = httpx.get(
+            f"{url.rstrip('/')}/v1/prs",
+            params={"status": "good", "limit": min(limit, 200)},
+            timeout=15.0,
+        )
+        response.raise_for_status()
+        return [
+            CandidatePR.model_validate(row["candidate_json"])
+            for row in response.json()
+            if row.get("candidate_json")
+        ]
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+        log(f"[catalog] unavailable ({exc}); falling back")
+        return []
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repos", default="",
@@ -320,8 +343,15 @@ def main() -> int:
     parser.add_argument("--discover", type=int, default=12, metavar="N",
                         help="discover N repos via GitHub search when --repos "
                              "is not given (default: 12)")
-    parser.add_argument("--stars", default="200..2000",
-                        help="star band for discovery + candidate filter")
+    parser.add_argument("--stars", default="100..",
+                        help="star band for discovery (default: 100+, no max)")
+    parser.add_argument(
+        "--catalog-url",
+        default=os.getenv("PUPPY_BENCH_CATALOG_URL", "https://code-puppy.dev/api/bench"),
+        help="hosted vetted-PR catalog",
+    )
+    parser.add_argument("--no-catalog", action="store_true",
+                        help="skip the hosted vetted-PR catalog")
     parser.add_argument("--no-pool", action="store_true",
                         help="ignore the prospector's vetted pool")
     parser.add_argument("--instances", type=int, default=8)
@@ -344,24 +374,29 @@ def main() -> int:
         log(f"[batch] resuming {args.batch_id}: "
             f"{len(state.results)} matches already done")
     else:
-        token = github_token()
         stars = parse_star_range(args.stars)
         settings.min_stars, settings.max_stars = stars
-        if args.repos:
-            repos = args.repos.split(",")
+        candidates = [] if args.no_catalog else catalog_candidates(args.catalog_url)
+        if len(candidates) >= args.instances:
+            log(f"[catalog] using {len(candidates)} hosted, pre-vetted PRs")
         else:
-            vetted = [] if args.no_pool else ProspectorDB.load().vetted_repos()
-            if vetted:
-                repos = vetted[: args.discover]
-                log(f"[pool] {len(repos)} vetted repos from the prospector: "
-                    f"{', '.join(repos[:6])}{'...' if len(repos) > 6 else ''}")
+            token = github_token()
+            if args.repos:
+                repos = args.repos.split(",")
             else:
-                repos = discover_repos(
-                    token, n=args.discover, seed=args.seed, stars=stars
-                )
-                log(f"[discover] no vetted pool; cold discovery of "
-                    f"{len(repos)} repos in {args.stars} band")
-        candidates = mine_candidates(repos, token)
+                vetted = [] if args.no_pool else ProspectorDB.load().vetted_repos()
+                if vetted:
+                    repos = vetted[: args.discover]
+                    log(f"[pool] {len(repos)} locally vetted repos")
+                else:
+                    repos = discover_repos(
+                        token, n=args.discover, seed=args.seed, stars=stars
+                    )
+                    log(f"[discover] cold discovery of {len(repos)} repos "
+                        f"in {args.stars} band")
+            mined = mine_candidates(repos, token)
+            by_key = {(c.repo, c.pr_number): c for c in [*candidates, *mined]}
+            candidates = list(by_key.values())
         if not candidates:
             sys.exit("no candidates passed filters; widen --repos")
         spec = BatchSpec(
