@@ -10,6 +10,7 @@ from fastapi.encoders import jsonable_encoder
 from puppy_bench.catalog import catalog_stats, list_rows, random_good_pr
 
 app = FastAPI(
+    root_path="/api/bench",
     title="Puppy Bench Catalog",
     version="1.0.0",
     description="Continuously vetted repositories and pull requests for SWE evaluation.",

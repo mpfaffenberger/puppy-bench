@@ -46,5 +46,14 @@ systemctl restart puppy-bench-api puppy-bench-worker
 nginx -t
 systemctl reload nginx
 
-curl --fail --silent http://127.0.0.1:8091/health >/dev/null
-echo "puppy-bench deployment healthy"
+for attempt in {1..20}; do
+  if curl --fail --silent http://127.0.0.1:8091/health >/dev/null; then
+    echo "puppy-bench deployment healthy"
+    exit 0
+  fi
+  sleep 1
+done
+
+echo "puppy-bench API failed its readiness check" >&2
+systemctl status puppy-bench-api --no-pager >&2 || true
+exit 1

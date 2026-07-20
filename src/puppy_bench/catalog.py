@@ -57,10 +57,16 @@ def upsert_repository(
             VALUES (%s, %s, %s, %s, %s, %s, now())
             ON CONFLICT (full_name) DO UPDATE SET
                 stars = EXCLUDED.stars,
-                candidates_seen = EXCLUDED.candidates_seen,
-                status = EXCLUDED.status,
-                failure_reason = EXCLUDED.failure_reason,
-                baseline_tests = EXCLUDED.baseline_tests,
+                candidates_seen = GREATEST(repositories.candidates_seen, EXCLUDED.candidates_seen),
+                status = CASE
+                    WHEN repositories.status = 'good' THEN 'good'
+                    ELSE EXCLUDED.status
+                END,
+                failure_reason = CASE
+                    WHEN repositories.status = 'good' THEN repositories.failure_reason
+                    ELSE EXCLUDED.failure_reason
+                END,
+                baseline_tests = GREATEST(repositories.baseline_tests, EXCLUDED.baseline_tests),
                 last_checked_at = now(),
                 updated_at = now()
             """,
@@ -160,7 +166,9 @@ def pending_candidates(limit: int = 10) -> list[CandidatePR]:
     with connect() as conn:
         rows = conn.execute(
             """SELECT candidate_json FROM pull_requests
-               WHERE status='mined' ORDER BY first_seen_at LIMIT %s""",
+               WHERE status IN ('mined', 'verifying')
+               ORDER BY CASE status WHEN 'verifying' THEN 0 ELSE 1 END,
+                        first_seen_at LIMIT %s""",
             (limit,),
         ).fetchall()
     return [CandidatePR.model_validate(row["candidate_json"]) for row in rows]
