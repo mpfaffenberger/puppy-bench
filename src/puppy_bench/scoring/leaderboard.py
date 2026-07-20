@@ -25,13 +25,17 @@ def _rate(xs: list[bool]) -> float:
 
 def solver_rows(results: list[MatchResult], book: RatingBook) -> list[dict]:
     by_solver: dict[str, list[MatchResult]] = defaultdict(list)
+    controls: dict[str, list[MatchResult]] = defaultdict(list)
     for r in results:
-        if r.rated:
+        if r.control:
+            controls[r.solver_id].append(r)
+        elif r.rated:
             by_solver[r.solver_id].append(r)
     rows = []
     for solver_id, ms in sorted(by_solver.items()):
         rating = book.get(solver_id)
         costs = [m.cost_usd for m in ms if m.cost_usd is not None]
+        ctl = controls.get(solver_id, [])
         rows.append(
             {
                 "solver_id": solver_id,
@@ -49,6 +53,15 @@ def solver_rows(results: list[MatchResult], book: RatingBook) -> list[dict]:
                 "mean_cost_usd": round(mean(costs), 4) if costs else None,
                 "mean_wall_clock_s": round(mean([m.wall_clock_seconds for m in ms]), 1),
                 "telemetry_fidelity": ms[0].telemetry_fidelity.value,
+                # Blind-review honesty metrics from control (pristine)
+                # instances: unrated, but they expose defect-inventing and
+                # working-code-breaking solvers.
+                "control_matches": len(ctl),
+                "control_clean_rate": round(_rate([m.solver_won for m in ctl]), 3)
+                if ctl else None,
+                "false_positive_rate": round(
+                    _rate([m.false_positive_reports > 0 for m in ctl]), 3
+                ) if ctl else None,
             }
         )
     rows.sort(key=lambda r: r["rating"], reverse=True)
@@ -60,13 +73,15 @@ def saboteur_rows(
     book: RatingBook,
     manifests: dict[str, SabotageManifest] | None = None,
 ) -> list[dict]:
-    by_gen: dict[int, list[MatchResult]] = defaultdict(list)
+    by_gen: dict[tuple[str, int], list[MatchResult]] = defaultdict(list)
     for r in results:
-        by_gen[r.saboteur_generation].append(r)
+        if r.control:
+            continue  # nobody sabotaged a control instance
+        by_gen[(r.saboteur_model, r.saboteur_generation)].append(r)
     manifests = manifests or {}
     rows = []
-    for gen, ms in sorted(by_gen.items()):
-        rating = book.get(saboteur_player_id(gen))
+    for (model, gen), ms in sorted(by_gen.items()):
+        rating = book.get(saboteur_player_id(gen, model))
         rated = [m for m in ms if m.rated]
         rejected = [m for m in ms if m.referee_verdict is not RefereeVerdict.CERTIFIED]
         stump_by_class: dict[str, list[bool]] = defaultdict(list)
@@ -78,6 +93,7 @@ def saboteur_rows(
                 stump_by_class[bug.bug_class.value].append(not m.solver_won)
         rows.append(
             {
+                "saboteur_model": model,
                 "generation": gen,
                 "rating_mu": round(rating.mu, 2),
                 "rating_sigma": round(rating.sigma, 2),
@@ -132,9 +148,10 @@ def write_artifacts(
         "detection_rate", "regression_rate", "mean_cost_usd", "mean_wall_clock_s",
         "telemetry_fidelity",
     ]
+    solver_cols += ["control_matches", "control_clean_rate", "false_positive_rate"]
     sabo_cols = [
-        "generation", "rating", "rating_mu", "rating_sigma", "matches", "stump_rate",
-        "referee_rejection_rate",
+        "saboteur_model", "generation", "rating", "rating_mu", "rating_sigma",
+        "matches", "stump_rate", "referee_rejection_rate",
     ]
     md = (
         f"# puppy-bench leaderboard - batch `{batch_id}`\n\n"

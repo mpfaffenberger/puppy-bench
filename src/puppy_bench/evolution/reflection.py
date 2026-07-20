@@ -19,6 +19,7 @@ Output: a proposed unified diff, fed into the issue-#17 guardrail pipeline
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter, defaultdict
 from statistics import mean
@@ -172,7 +173,14 @@ def reflect(
     diff (possibly empty). Read-only: the agent works on the lineage tree,
     but only the guardrail pipeline may change generation state."""
     prompt = _REFLECTION_PROMPT.format(tree=lineage.read_tree_summary(), summary=summary)
-    command = ["code-puppy", "--agent", str(lineage.agent_json_path()), "-p", prompt]
+    # code-puppy resolves --agent by NAME (from ~/.code_puppy/agents), not
+    # by path; the runner is responsible for making the lineage's agents/
+    # dir discoverable there (e.g. a shadow mount, like full_flow does).
+    try:
+        agent_name = json.loads(lineage.agent_json_path().read_text())["name"]
+    except (OSError, json.JSONDecodeError, KeyError):
+        agent_name = "saboteur"
+    command = ["code-puppy", "--agent", agent_name, "-p", prompt]
     result = run_agent(command, lineage.path)
     if result.timed_out or result.exit_code != 0:
         return ""

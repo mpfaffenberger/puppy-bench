@@ -1,0 +1,21 @@
+[Unit]
+Description=Puppy Bench catalog HTTP API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/puppy-bench
+EnvironmentFile=/etc/puppy-bench.env
+ExecStart=/opt/puppy-bench/.venv/bin/uvicorn puppy_bench.catalog_api:app --host 127.0.0.1 --port 8091
+Restart=always
+RestartSec=5
+User=puppybench
+Group=puppybench
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/puppy-bench/.puppy-bench
+
+[Install]
+WantedBy=multi-user.target

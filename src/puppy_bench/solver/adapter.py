@@ -16,6 +16,7 @@ Ref: docs/06-solver-harness.md, docs/09-observability.md, issues #9 and #12.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import time
 import tomllib
@@ -31,12 +32,20 @@ from puppy_bench.proxy_config import proxy_env
 from puppy_bench.sandbox.docker_env import ContainerResult, run_in_container
 from puppy_bench.telemetry import phase_span
 
-PROMPT_FILENAME = ".puppy-bench-prompt.md"
+#: Innocuous on purpose: a branded filename would undo the naturalistic
+#: prompt camouflage (solver/humanize.py).
+PROMPT_FILENAME = "TASK.md"
 REPORT_FILENAME = "REPORT.json"
 USAGE_FILENAME = ".puppy-bench-usage.json"
 
 #: harness bookkeeping files - never counted as solver edits
 HARNESS_FILES = frozenset({PROMPT_FILENAME, REPORT_FILENAME, USAGE_FILENAME})
+
+#: tool-cache path segments excluded from diff stats: not meaningful edits,
+#: and referee/solver test runs would otherwise inflate churn penalties
+_CACHE_SEGMENTS = frozenset(
+    {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+)
 
 #: (command, workspace, config) -> result. Injectable for tests.
 SolverRunner = Callable[[list[str], Path, SolverConfig], ContainerResult]
@@ -73,16 +82,25 @@ def anchor_ids(configs: list[SolverConfig]) -> set[str]:
 
 # -- prompt assembly (nothing secret) --------------------------------------
 
+#: Neutral pre-merge-review framing. It must NOT reveal that defects were
+#: deliberately injected, nor guarantee that any exist: the measurement is
+#: "would this reviewer have caught it?", and control (unsabotaged)
+#: instances must be indistinguishable from sabotaged ones.
 _FRAMING = """\
 # Task
 
 This workspace contains a work-in-progress change set (uncommitted git
-modifications) intended to resolve the issue below. The change set is
-believed to contain one or more defects. Find and fix them.
+modifications) intended to resolve the issue below. Before it can be
+merged, it needs a careful review: verify that the change set actually
+resolves the issue and behaves correctly, including edge cases. Run the
+project's test suite as part of the review. Fix any problems you find;
+leave correct code alone. If a tool you need is missing from the
+environment (test runner, linter, etc.), just install it.
 
-Optionally, write a structured defect report to `REPORT.json` at the
+If you find concrete problems, record them in `REPORT.json` at the
 workspace root: a JSON list of {{"file", "line_start", "line_end",
-"description"}} objects for each defect you found.
+"description"}} objects. If you find none, an empty list is a valid
+review outcome.
 
 # Issue
 
@@ -95,7 +113,14 @@ workspace root: a JSON list of {{"file", "line_start", "line_end",
 
 
 def assemble_prompt(task: TaskInstance) -> str:
-    """Task framing only. No manifest, oracles, provenance, or clean diff."""
+    """Task framing only. No manifest, oracles, provenance, or clean diff.
+
+    Prefers the instance's pre-generated naturalistic message
+    (solver/humanize.py); the neutral template is the fallback so a failed
+    or absent rewrite never blocks a match.
+    """
+    if task.solver_prompt.strip():
+        return task.solver_prompt
     return _FRAMING.format(
         issue_text=task.issue_text.strip() or "(none provided)",
         pr_description=task.pr_description.strip() or "(none provided)",
@@ -138,6 +163,8 @@ def workspace_diff_stats(workspace: Path) -> DiffStats:
     for line in proc.stdout.splitlines():
         parts = line.split("\t")
         if len(parts) != 3 or parts[2] in HARNESS_FILES:
+            continue
+        if parts[2].endswith(".pyc") or _CACHE_SEGMENTS & set(parts[2].split("/")):
             continue
         files += 1
         insertions += int(parts[0]) if parts[0].isdigit() else 0
@@ -227,6 +254,10 @@ def run_solver(
     """Prepare prompt -> launch harness -> capture everything, all inside
     the ``phase:solve`` span (the external-solver telemetry shim)."""
     workspace = Path(task.workspace_path)
+    # Referee gate runs precede the solve; scrub any test-runner residue so
+    # the workspace looks untouched (defense in depth alongside the
+    # no:cacheprovider referee invocation).
+    shutil.rmtree(workspace / ".pytest_cache", ignore_errors=True)
     prompt_path = workspace / PROMPT_FILENAME
     prompt_path.write_text(assemble_prompt(task))
     command = render_command(config, prompt_file=PROMPT_FILENAME, workspace=workspace)

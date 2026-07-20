@@ -58,7 +58,10 @@ LOGFIRE_TOKEN=... puppy-bench proxy --host 0.0.0.0 --port 8080
 podman network create puppy-bench 2>/dev/null || true
 podman build -t puppy-bench-llm-proxy -f containers/llm-proxy.Dockerfile .
 podman run --rm --name puppy-bench-proxy --network puppy-bench \
-  -e LOGFIRE_TOKEN puppy-bench-llm-proxy
+  -e LOGFIRE_TOKEN \
+  -e PUPPY_BENCH_PROXY_MODELS_FILE=/root/.puppy_bench/proxy_models.json \
+  -v ~/.code_puppy/extra_models.json:/root/.puppy_bench/proxy_models.json:ro \
+  puppy-bench-llm-proxy
 export PUPPY_BENCH_LLM_PROXY_URL=http://puppy-bench-proxy:8080
 ```
 
@@ -67,11 +70,20 @@ provider egress; agent API keys are forwarded, while authentication headers are
 excluded from Logfire attributes. Solver and Saboteur upstreams can be set
 independently with the `PUPPY_BENCH_PROXY_<ROLE>_<PROTOCOL>_UPSTREAM` variables.
 
-For Code Puppy, puppy-bench can generate a minimal role-local
-`extra_models.json` using its existing `custom_openai` or `custom_anthropic`
-model types. Mount that generated directory rather than your whole real
-`~/.code_puppy`; benchmark containers do not need your OAuth tokens, history,
-or plugins lounging around within biting distance.
+The proxy can load Code Puppy's model format directly. Mount
+`~/.code_puppy/extra_models.json` as the file named by
+`PUPPY_BENCH_PROXY_MODELS_FILE`; supported `custom_openai`,
+`custom_openai_responses`, and `custom_anthropic` entries appear at
+`GET /v1/models` and become model-routed upstreams. `$ENV_VAR` API keys and
+headers in the JSON resolve inside the proxy container, so pass only the
+referenced provider secrets there—not to adversarial agent containers.
+OAuth-native entries require their provider's refresh adapter and are skipped.
+
+For Code Puppy agents, puppy-bench can separately generate a minimal role-local
+`extra_models.json` pointing at the proxy. Mount that generated directory into
+the agent rather than your whole real `~/.code_puppy`; benchmark containers do
+not need your OAuth tokens, history, or plugins lounging around within biting
+distance.
 
 Harnesses with hard-coded provider hosts need their own adapter or an explicit
 MITM setup; puppy-bench does not install surprise TLS certificates because we

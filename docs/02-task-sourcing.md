@@ -11,12 +11,12 @@ A candidate PR must satisfy:
 
 | Criterion | Why |
 |---|---|
-| Merged within the last **30-60 days** | Post-training-cutoff for most models; regenerated per run, so nothing to memorize |
+| Merged within the last **0-60 days** | Recency window: regenerated per run, so nothing to memorize; fresher is safer |
 | Linked to at least one issue | The issue text becomes the Solver's task description |
 | CI was green at merge | Ensures the upstream test suite is trustworthy |
 | Non-trivial diff (e.g. 20-800 changed lines, 1-15 files) | Too small = nothing to sabotage; too large = env/test noise dominates |
 | Repository in the language allowlist (launch: **Python only**) | Sandbox env detection is the hardest part; constrain scope |
-| Repository popularity threshold (stars/activity) | Popular repos have better tests and realistic engineering practices |
+| Repository star band (default **200-2000**, discovered per batch via GitHub search) | Floor keeps engineering hygiene (tests, linked issues); ceiling steers away from famous repos solvers may have memorized. A rotating discovered pool is harder to benchmaxx than a fixed allowlist |
 | Tests exist and can be discovered/run | Required by the Referee's stealth gate |
 
 ## Mining pipeline (`src/puppy_bench/sourcing/miner.py`)

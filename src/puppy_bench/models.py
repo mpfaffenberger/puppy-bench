@@ -65,6 +65,10 @@ class TaskInstance(BaseModel):
     instance_id: str
     issue_text: str
     pr_description: str
+    #: Pre-generated naturalistic task message (see solver/humanize.py).
+    #: Generated ONCE per instance so all solvers see identical bytes;
+    #: empty string falls back to the neutral template framing.
+    solver_prompt: str = ""
     sandbox_image: str = ""
     test_command: list[str] = Field(default_factory=list)
     quarantined_tests: list[str] = Field(default_factory=list)
@@ -153,6 +157,13 @@ class MatchResult(BaseModel):
     instance_id: str
     solver_id: str
     saboteur_generation: int
+    #: Which model played the saboteur (role-swap matrix). Empty = the
+    #: legacy single-lineage saboteur namespace.
+    saboteur_model: str = ""
+    #: Control instances are pristine (no sabotage): unrated, used to
+    #: measure false-positive behavior under blind review framing.
+    control: bool = False
+    false_positive_reports: int = 0
     referee_verdict: RefereeVerdict
     scores: ComponentScores | None = None
     solver_won: bool = False

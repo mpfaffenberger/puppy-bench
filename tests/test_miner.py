@@ -22,8 +22,9 @@ def test_window_bounds_inclusive():
     assert passes_filters(make_candidate(merged_at=_merged(settings.window_max_days)), now=NOW)
 
 
-def test_too_recent_or_too_old_rejected():
-    assert not passes_filters(make_candidate(merged_at=_merged(5)), now=NOW)
+def test_fresh_accepted_too_old_rejected():
+    # window floor is 0: brand-new merges are in (fresher = less leakage)
+    assert passes_filters(make_candidate(merged_at=_merged(5)), now=NOW)
     assert not passes_filters(make_candidate(merged_at=_merged(200)), now=NOW)
 
 

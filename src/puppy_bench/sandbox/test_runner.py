@@ -23,7 +23,9 @@ from puppy_bench.config import settings
 from puppy_bench.sandbox.docker_env import run_in_container
 from puppy_bench.sandbox.ecosystems import by_language
 
-JUNIT_FILE = ".puppy-bench-junit.xml"
+#: Bland name: the workspace's own test code can observe argv during
+#: referee runs; don't hand it a benchmark marker to key off.
+JUNIT_FILE = ".tmp-junit.xml"
 
 
 @dataclass
@@ -125,12 +127,15 @@ def run_suite(
     if not records:
         # No JUnit output (ecosystem without an emitter, or the runner
         # crashed pre-collection): synthesize one suite-level record so
-        # gating and scoring see a uniform shape.
+        # gating and scoring see a uniform shape. Carry the output tail -
+        # a bare 'suite::exit' cost us a debugging safari once.
+        tail = (result.stderr or result.stdout)[-600:]
         records = [
             TestRecord(
                 test_id="suite::exit",
                 passed=result.exit_code == 0,
-                message="synthesized from exit code (no JUnit output)",
+                message=f"synthesized from exit code (no JUnit output); "
+                        f"output tail: {tail}",
             )
         ]
     return SuiteResult(records=records, exit_code=result.exit_code, timed_out=result.timed_out)
@@ -163,5 +168,12 @@ def snapshot_flake_check(
     """Run the suite ``runs`` times on the clean tree; return the quarantine
     set and the final run's results (the clean-tree baseline)."""
     n = runs or settings.flake_check_runs
-    results = [run_suite(image, workspace, command) for _ in range(n)]
+    results = []
+    for _ in range(n):
+        result = run_suite(image, workspace, command)
+        results.append(result)
+        if result.exit_code != 0 and not result.passed_ids:
+            # Fatal: the suite can't even run (no JUnit, or everything
+            # errored). Repeats add cost, not information.
+            break
     return quarantine_flaky(results), results[-1]

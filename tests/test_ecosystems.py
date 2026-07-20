@@ -164,8 +164,11 @@ def test_discover_fallbacks_per_language(tmp_path: Path):
 # -- junit strategies -----------------------------------------------------
 
 
-def test_junit_wrap_python_appends_flag():
-    assert _with_junit(["python", "-m", "pytest"], "j.xml", "python")[-1] == "--junitxml=j.xml"
+def test_junit_wrap_python_appends_flags():
+    wrapped = _with_junit(["python", "-m", "pytest"], "j.xml", "python")
+    assert "--junitxml=j.xml" in wrapped
+    # referee runs must not leave .pytest_cache droppings in the workspace
+    assert wrapped[-2:] == ["-p", "no:cacheprovider"]
 
 
 def test_junit_wrap_vitest_uses_native_reporter():

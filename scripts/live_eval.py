@@ -104,6 +104,44 @@ def run_pytest(tree: Path, target: str, junit_dir: Path) -> SuiteResult:
     return SuiteResult(records=records, exit_code=proc.returncode)
 
 
+#: code-puppy is NOT pip-installed into the repo env (its deps would fight
+#: the repo's pins, and old env pythons can't build its wheels). uv gives
+#: it an isolated env + its own Python; the shim keeps `code-puppy ...`
+#: commands working unchanged. The trailing --version pre-warms the uv
+#: cache into the image layer so containers start instantly offline.
+AGENT_LAYER_DOCKERFILE = """\
+FROM {base}
+USER root
+ENV HOME=/root TERM=xterm-256color
+RUN pip install --no-cache-dir uv \\
+ && printf '#!/bin/sh\\nexec uvx -q --python 3.12 code-puppy "$@"\\n' \\
+      > /usr/local/bin/code-puppy \\
+ && chmod +x /usr/local/bin/code-puppy \\
+ && code-puppy --version
+"""
+
+
+def ensure_agent_env_image(env_image: str) -> str:
+    """Layer the code-puppy harness ON TOP of a per-instance env image so
+    agents (solver AND saboteur) get the repo's installed deps - pytest
+    included. Judging with a test suite the agent can't run isn't a
+    benchmark, it's hazing. Cached per env digest."""
+    tag = env_image.replace("puppy-bench/env:", "puppy-bench/agent-env:")
+    if subprocess.run(["docker", "image", "inspect", tag],
+                      capture_output=True).returncode == 0:
+        return tag
+    print(f"[image] layering agent harness onto {env_image}...")
+    with tempfile.TemporaryDirectory() as ctx:
+        (Path(ctx) / "Dockerfile").write_text(
+            AGENT_LAYER_DOCKERFILE.format(base=env_image)
+        )
+        proc = subprocess.run(["docker", "build", "-q", "-t", tag, ctx],
+                              capture_output=True, text=True, timeout=1800)
+    if proc.returncode != 0:
+        sys.exit(f"agent layer build failed:\n{proc.stderr[-2000:]}")
+    return tag
+
+
 def build_solver_image() -> None:
     if subprocess.run(["docker", "image", "inspect", IMAGE_TAG],
                       capture_output=True).returncode == 0:
@@ -127,6 +165,7 @@ def live_runner(command: list[str], workspace: Path, config: SolverConfig) -> Co
         "docker", "run", "--rm",
         "-v", f"{workspace}:/workspace",
         "-v", f"{Path.home() / '.code_puppy'}:/root/.code_puppy",
+        "-v", f"{Path.home() / '.logfire'}:/root/.logfire:ro",
         "-w", "/workspace",
         IMAGE_TAG, *command,
     ]

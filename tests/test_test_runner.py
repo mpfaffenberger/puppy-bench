@@ -53,9 +53,11 @@ def test_discover_falls_back_to_conventions(tmp_path: Path):
 
 
 def test_with_junit_handles_both_command_shapes():
-    assert _with_junit(["python", "-m", "pytest"], "j.xml")[-1] == "--junitxml=j.xml"
+    listed = _with_junit(["python", "-m", "pytest"], "j.xml")
+    assert "--junitxml=j.xml" in listed
+    assert listed[-2:] == ["-p", "no:cacheprovider"]
     sh = _with_junit(["sh", "-c", "pytest tests"], "j.xml")
-    assert sh[2].endswith("--junitxml=j.xml")
+    assert "--junitxml=j.xml" in sh[2] and "no:cacheprovider" in sh[2]
 
 
 def _suite(outcomes: dict[str, bool]) -> SuiteResult:

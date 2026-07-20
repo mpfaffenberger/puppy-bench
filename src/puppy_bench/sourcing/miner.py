@@ -93,6 +93,7 @@ def passes_filters(c: CandidatePR, *, now: datetime | None = None) -> bool:
         and settings.min_changed_lines <= c.changed_lines <= settings.max_changed_lines
         and settings.min_changed_files <= c.changed_files <= settings.max_changed_files
         and c.stars >= settings.min_stars
+        and (settings.max_stars is None or c.stars <= settings.max_stars)
         and c.has_tests
     )
 

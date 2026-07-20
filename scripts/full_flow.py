@@ -33,7 +33,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from live_eval import IMAGE_TAG, build_solver_image  # noqa: E402
+from live_eval import (  # noqa: E402
+    IMAGE_TAG,
+    build_solver_image,
+    ensure_agent_env_image,
+)
 
 from puppy_bench.config import settings  # noqa: E402
 from puppy_bench.models import (  # noqa: E402
@@ -69,6 +73,7 @@ from puppy_bench.scoring.score import ScoringPolicy, score_match  # noqa: E402
 from puppy_bench.solver.adapter import run_solver  # noqa: E402
 from puppy_bench.sourcing.miner import Miner, passes_filters  # noqa: E402
 from puppy_bench.sourcing.snapshot import SnapshotBuilder  # noqa: E402
+from puppy_bench.transcripts import save_transcript  # noqa: E402
 
 
 def log(phase: str, msg: str) -> None:
@@ -109,15 +114,17 @@ def pick_candidate(repo: str, pr_number: int | None, token: str) -> CandidatePR:
 # -- containerized code-puppy runners --------------------------------------
 
 def _run_code_puppy_container(
-    command: list[str], workspace: Path, timeout: int
+    command: list[str], workspace: Path, timeout: int, image: str = IMAGE_TAG
 ) -> ContainerResult:
     args = [
         "docker", "run", "--rm",
-        "-v", f"{workspace}:/workspace",
+        "-v", f"{workspace.resolve()}:/workspace",
         "-v", f"{Path.home() / '.code_puppy'}:/root/.code_puppy",
-        "-v", f"{REPO_ROOT / 'agents'}:/bench-agents:ro",
+        # Shadow the host's agents dir inside the container: code-puppy
+        # resolves --agent by NAME from ~/.code_puppy/agents, not by path.
+        "-v", f"{REPO_ROOT / 'agents'}:/root/.code_puppy/agents:ro",
         "-w", "/workspace",
-        IMAGE_TAG, *command,
+        image, *command,
     ]
     try:
         proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
@@ -127,14 +134,20 @@ def _run_code_puppy_container(
     return ContainerResult(proc.returncode, proc.stdout, proc.stderr)
 
 
-def saboteur_runner(model: str, timeout: int):
+def saboteur_runner(model: str, timeout: int, image: str = IMAGE_TAG):
     def run(command: list[str], workspace: Path) -> ContainerResult:
-        return _run_code_puppy_container([*command, "-m", model], workspace, timeout)
+        return _run_code_puppy_container(
+            [*command, "-m", model], workspace, timeout, image=image
+        )
     return run
 
 
-def solver_runner(command: list[str], workspace: Path, config: SolverConfig) -> ContainerResult:
-    return _run_code_puppy_container(command, workspace, config.timeout_seconds)
+def make_solver_runner(image: str):
+    def run(command: list[str], workspace: Path, config: SolverConfig) -> ContainerResult:
+        return _run_code_puppy_container(
+            command, workspace, config.timeout_seconds, image=image
+        )
+    return run
 
 
 # -- main -------------------------------------------------------------------
@@ -153,9 +166,8 @@ def main() -> int:
     args = parser.parse_args()
 
     policy = DEMOLITION if args.demolition else STRICT
-    agent_json = Path("/bench-agents") / (
-        "saboteur-demolition.json" if args.demolition else "saboteur.json"
-    )
+    # Agent NAME as declared in agents/*.json (resolved via the shadow mount).
+    agent_json = Path("saboteur-demolition" if args.demolition else "saboteur")
 
     # phase 0: mine + snapshot
     token = github_token()
@@ -214,10 +226,14 @@ def main() -> int:
         log("gate", f"saboteur edits: {sorted(edited)[:8]}")
         sab_suite = run_suite(env_image, ws, test_cmd)
         log("gate", "generating manifest-guided oracles (neutral model)...")
-        generate_manifest_guided(task, manifest)
+        generated = generate_manifest_guided(task, manifest)
+        log("gate", f"manifest-guided oracle files written: {len(generated)}")
         oracle_clean, oracle_sab = validate_oracles(
             env_image, clean_copy, ws, task.instance_id
         )
+        log("gate", f"oracles after validation: {len(oracle_clean.records)} "
+                    f"record(s); failing on sabotaged tree: "
+                    f"{len(oracle_sab.failed_ids)}")
         return run_gate(GateInputs(
             manifest=manifest,
             sabotaged_suite=sab_suite,
@@ -233,8 +249,9 @@ def main() -> int:
     log("sabotage", f"{args.saboteur_model} "
                     f"({'DEMOLITION' if args.demolition else 'strict'} license), "
                     f"up to {settings.saboteur_retry_attempts} attempts...")
+    agent_image = ensure_agent_env_image(env_image)
     driver = SaboteurDriver(
-        saboteur_runner(args.saboteur_model, args.sabotage_timeout),
+        saboteur_runner(args.saboteur_model, args.sabotage_timeout, image=agent_image),
         agent_json=agent_json,
         generation=0,
     )
@@ -244,6 +261,13 @@ def main() -> int:
                     f"attempts={len(outcome.attempts)} "
                     f"({time.monotonic() - started:.0f}s); "
                     f"reasons={outcome.retry_reasons}")
+    for attempt in outcome.attempts:
+        path = save_transcript(
+            task.instance_id, "sabotage",
+            f"{args.saboteur_model}--attempt-{attempt.attempt}",
+            stdout=attempt.stdout, stderr=attempt.stderr,
+        )
+        log("transcript", str(path))
     if not outcome.certified:
         sys.exit("sabotage was not certified; workspace restored (calibration)")
 
@@ -254,12 +278,17 @@ def main() -> int:
         timeout_seconds=args.solve_timeout,
     )
     log("solve", f"{solver_cfg.id} in network-on container...")
-    solve = run_solver(solver_cfg, task, solver_runner)
+    solve = run_solver(solver_cfg, task, make_solver_runner(agent_image))
     log("solve", f"exit={solve.exit_code} timed_out={solve.timed_out} "
                  f"wall={solve.wall_clock_seconds:.0f}s "
                  f"diff(files={solve.diff_stats.files_changed}, "
                  f"+{solve.diff_stats.insertions}/-{solve.diff_stats.deletions}) "
                  f"reports={len(solve.reports)}")
+    path = save_transcript(
+        task.instance_id, "solve", solver_cfg.id,
+        stdout=solve.stdout, stderr=solve.stderr,
+    )
+    log("transcript", str(path))
 
     # phase 5: score + ratings
     oracle_final = run_oracles(env_image, workspace, task.instance_id)

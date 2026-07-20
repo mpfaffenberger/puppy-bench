@@ -23,7 +23,12 @@ from puppy_bench.models import MatchResult
 _ENV = trueskill.TrueSkill(draw_probability=0.0)
 
 
-def saboteur_player_id(generation: int) -> str:
+def saboteur_player_id(generation: int, model: str = "") -> str:
+    """Rated player id for a saboteur. With role-swapped model pairs each
+    saboteur model carries its own lineage and rating; the model-less form
+    is the legacy single-lineage namespace."""
+    if model:
+        return f"saboteur:{model}:gen-{generation}"
     return f"saboteur:gen-{generation}"
 
 
@@ -54,7 +59,9 @@ class RatingBook:
     def rate_match(self, result: MatchResult) -> None:
         """Apply one match outcome. Solver vs Saboteur generation, 1v1."""
         solver = self.get(result.solver_id)
-        sabo = self.get(saboteur_player_id(result.saboteur_generation))
+        sabo = self.get(
+            saboteur_player_id(result.saboteur_generation, result.saboteur_model)
+        )
         s_rating = _ENV.create_rating(solver.mu, solver.sigma)
         g_rating = _ENV.create_rating(sabo.mu, sabo.sigma)
         if result.solver_won:

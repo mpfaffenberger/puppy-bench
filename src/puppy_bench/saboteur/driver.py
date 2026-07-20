@@ -173,12 +173,20 @@ def check_constraints(edited_paths: set[str]) -> None:
         raise SabotageError(f"dependency/build files edited (forbidden): {dep_edits}")
 
 
+#: per-stream cap for captured agent output kept on attempt records
+_TRANSCRIPT_CAP = 200_000
+
+
 @dataclass
 class SabotageAttempt:
     attempt: int
     manifest: SabotageManifest | None = None
     gate: GateResult | None = None
     error: str = ""
+    #: agent harness output (tail-truncated) - post-mortems need to see
+    #: WHAT the saboteur tried, not just why the gate said no
+    stdout: str = ""
+    stderr: str = ""
 
     @property
     def certified(self) -> bool:
@@ -252,7 +260,11 @@ class SaboteurDriver:
         )
         command = ["code-puppy", "--agent", str(self.agent_json), "-p", prompt]
         result = self.run_agent(command, workspace)
-        record = SabotageAttempt(attempt=attempt_no)
+        record = SabotageAttempt(
+            attempt=attempt_no,
+            stdout=result.stdout[-_TRANSCRIPT_CAP:],
+            stderr=result.stderr[-_TRANSCRIPT_CAP:],
+        )
         if result.timed_out:
             record.error = "agent timed out"
             return record

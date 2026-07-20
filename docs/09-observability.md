@@ -82,6 +82,21 @@ Separate paths provide role attribution without operating two redundant proxy
 processes. Deploying two instances is still possible when network policy or
 credentials require harder isolation.
 
+### Seedable model registry
+
+Set `PUPPY_BENCH_PROXY_MODELS_FILE` to a mounted Code Puppy-format JSON object.
+The proxy accepts `custom_openai`, `custom_openai_responses`, and
+`custom_anthropic` entries. Each registry key becomes a public model ID at
+`GET /v1/models`; its `name` is sent upstream, and `custom_endpoint.url`,
+`api_key`, and `headers` control routing. `$ENV_VAR` values resolve in the proxy
+process, keeping real provider credentials out of agent containers. Registered
+models override role-level upstream defaults; unregistered models retain
+transparent fallback routing. Protocol-specific lists are also available at
+`/<role>/<protocol>/v1/models`.
+
+OAuth model types are intentionally skipped: their token refresh and proprietary
+endpoint behavior require an explicit adapter, not merely a JSON URL rewrite.
+
 This works with **any CLI harness whose provider endpoint is configurable**.
 The command, prompt convention, report convention, model provider, and agent
 SDK remain independent concerns. Hard-coded TLS destinations require a custom

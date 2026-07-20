@@ -20,6 +20,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from puppy_bench.proxy_config import Role
+from puppy_bench.proxy_models import ProxyModel, ProxyModelRegistry
 from puppy_bench.telemetry import bootstrap
 
 Protocol = Literal["openai", "anthropic"]
@@ -111,19 +112,56 @@ def _response_usage(raw: bytes, content_type: str) -> dict:
     return merged
 
 
+def _join_endpoint(endpoint: str, path: str) -> str:
+    """Join without producing the classic ``/v1/v1/messages`` clown show."""
+    clean_endpoint = endpoint.rstrip("/")
+    clean_path = path.lstrip("/")
+    if clean_endpoint.endswith("/v1") and clean_path.startswith("v1/"):
+        clean_path = clean_path.removeprefix("v1/")
+    return f"{clean_endpoint}/{clean_path}"
+
+
+def _model_request(
+    request_json: object | None,
+    registry: ProxyModelRegistry,
+    protocol: Protocol,
+) -> tuple[ProxyModel | None, bytes | None]:
+    if not isinstance(request_json, dict):
+        return None, None
+    model_id = request_json.get("model")
+    if not isinstance(model_id, str):
+        return None, None
+    model = registry.get(model_id, protocol)
+    if model is None:
+        return None, None
+    rewritten = dict(request_json)
+    rewritten["model"] = model.upstream_name
+    return model, json.dumps(rewritten).encode()
+
+
 def create_proxy_app(
     upstreams: ProxyUpstreams | None = None,
     *,
+    registry: ProxyModelRegistry | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
-    """Create the proxy app. ``transport`` is injectable for hermetic tests."""
+    """Create the proxy app. Dependencies are injectable for hermetic tests."""
     bootstrap()
     routes = upstreams or ProxyUpstreams.from_env()
+    model_registry = registry or ProxyModelRegistry.from_env()
     app = FastAPI(title="puppy-bench LLM proxy", docs_url=None, redoc_url=None)
 
     @app.get("/healthz")
-    async def healthz() -> dict[str, bool]:
-        return {"ok": True}
+    async def healthz() -> dict[str, bool | int]:
+        return {"ok": True, "models": len(model_registry.models)}
+
+    @app.get("/v1/models")
+    async def models() -> dict:
+        return {"object": "list", "data": model_registry.list_models()}
+
+    @app.get("/{role}/{protocol}/v1/models")
+    async def role_models(role: Role, protocol: Protocol) -> dict:
+        return {"object": "list", "data": model_registry.list_models(protocol)}
 
     @app.api_route(
         "/{role}/{protocol}/{path:path}",
@@ -135,17 +173,29 @@ def create_proxy_app(
 
         request_body = await request.body()
         request_json = _json(request_body)
-        model = request_json.get("model", "") if isinstance(request_json, dict) else ""
-        upstream_url = f"{routes.get(role, protocol)}/{path}"
+        model_id = request_json.get("model", "") if isinstance(request_json, dict) else ""
+        selected, rewritten_body = _model_request(request_json, model_registry, protocol)
+        if model_id in model_registry.models and selected is None:
+            return JSONResponse(
+                {"error": f"model {model_id!r} is not {protocol}-compatible"},
+                status_code=400,
+            )
+        upstream_base = selected.endpoint if selected else routes.get(role, protocol)
+        upstream_url = _join_endpoint(upstream_base, path)
         if request.url.query:
             upstream_url = f"{upstream_url}?{request.url.query}"
 
+        headers = _forward_headers(request.headers)
+        if selected:
+            headers.pop("authorization", None)
+            headers.pop("x-api-key", None)
+            headers.update(selected.upstream_headers())
         client = httpx.AsyncClient(transport=transport, timeout=None)
         upstream_request = client.build_request(
             request.method,
             upstream_url,
-            headers=_forward_headers(request.headers),
-            content=request_body,
+            headers=headers,
+            content=rewritten_body or request_body,
         )
         try:
             upstream = await client.send(upstream_request, stream=True)
@@ -155,7 +205,7 @@ def create_proxy_app(
                 "llm.proxy.error",
                 benchmark_role=role,
                 protocol=protocol,
-                model=model,
+                model=model_id,
                 error=str(exc),
             )
             return JSONResponse({"error": "upstream unavailable"}, status_code=502)
@@ -169,7 +219,9 @@ def create_proxy_app(
                 "llm.proxy.request",
                 benchmark_role=role,
                 protocol=protocol,
-                model=model,
+                model=model_id,
+                upstream_model=(selected.upstream_name if selected else model_id),
+                model_registry_hit=selected is not None,
                 method=request.method,
                 upstream_path=f"/{path}",
                 request_headers=_safe_headers(request.headers),

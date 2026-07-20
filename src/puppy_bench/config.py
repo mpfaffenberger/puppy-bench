@@ -28,13 +28,16 @@ class Settings(BaseSettings):
     llm_proxy_url: str = ""
 
     # Mining window (days ago); see docs/02-task-sourcing.md
-    window_min_days: int = 30
+    window_min_days: int = 0
     window_max_days: int = 60
     min_changed_lines: int = 20
     max_changed_lines: int = 800
     min_changed_files: int = 1
     max_changed_files: int = 15
-    min_stars: int = 500
+    # Star band: floor keeps engineering hygiene, ceiling (None = no cap)
+    # steers discovery toward repos too obscure to be memorized.
+    min_stars: int = 100
+    max_stars: int | None = None
 
     # Sandbox limits (docs/03-sandbox.md)
     container_cpus: float = 2.0

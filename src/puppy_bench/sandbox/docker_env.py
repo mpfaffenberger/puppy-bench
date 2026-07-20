@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -84,15 +85,15 @@ def build_image(workspace: Path, spec: EnvSpec | None = None) -> str:
     tag = image_tag(spec, workspace)
     if _image_exists(tag):
         return tag
-    dockerfile = workspace / ".puppy-bench.Dockerfile"
-    dockerfile.write_text(render_dockerfile(spec))
-    try:
+    # Dockerfile lives OUTSIDE the build context: writing it into the
+    # workspace would bake a branded file into the image's /workspace layer.
+    with tempfile.TemporaryDirectory() as tmp:
+        dockerfile = Path(tmp) / "Dockerfile"
+        dockerfile.write_text(render_dockerfile(spec))
         proc = _run(
             ["docker", "build", "-q", "-t", tag, "-f", str(dockerfile), str(workspace)],
             timeout=1800,
         )
-    finally:
-        dockerfile.unlink(missing_ok=True)
     if proc.returncode != 0:
         raise EnvBuildError(f"docker build failed: {proc.stderr[-2000:]}")
     return tag
@@ -124,7 +125,9 @@ def run_in_container(
         "--cpus", str(settings.container_cpus),
         "--memory", settings.container_memory,
         "--user", "bench",
-        "-v", f"{workspace}:/workspace",
+        # resolve(): a relative host path would silently become a named
+        # volume, mounting an EMPTY dir over /workspace.
+        "-v", f"{workspace.resolve()}:/workspace",
         "-w", "/workspace",
     ]
     if not network:

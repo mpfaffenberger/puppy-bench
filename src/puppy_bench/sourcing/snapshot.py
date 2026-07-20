@@ -55,11 +55,14 @@ def strip_and_reinit(workspace: Path) -> None:
     if git_dir.exists():
         shutil.rmtree(git_dir)
     _run(["git", "init", "-q"], cwd=workspace)
-    _run(["git", "-C", str(workspace), "config", "user.email", "bench@puppy.invalid"])
-    _run(["git", "-C", str(workspace), "config", "user.name", "puppy-bench"])
+    # Deliberately unremarkable identity/message: the Solver WILL run
+    # `git log`, and a branded author would fingerprint the benchmark.
+    _run(["git", "-C", str(workspace), "config", "user.email", "dev@localhost"])
+    _run(["git", "-C", str(workspace), "config", "user.name", "dev"])
     _run(["git", "add", "-A"], cwd=workspace)
     _run(
-        ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial", "--no-verify"],
+        ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m",
+         "initial import", "--no-verify"],
         cwd=workspace,
     )
 

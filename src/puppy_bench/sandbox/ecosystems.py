@@ -108,10 +108,19 @@ _PY_INSTALL = {
     # /workspace, shadowing anything (e.g. a .venv) created there at build
     # time. Editable finder hooks point back at /workspace, which resolves
     # to the mounted tree - exactly what we want.
+    # Dev/test dependency groups matter: pytest plugins (asyncio, django,
+    # freezegun...) usually live there, and a suite that can't import its
+    # plugins dies before writing JUnit. Fall back progressively for older
+    # uv lockfiles that don't support the newer export flags.
     "uv": (
         "pip install uv"
-        " && (uv export --frozen --no-hashes --no-emit-project -o /tmp/uv-req.txt"
-        " && uv pip install --system -r /tmp/uv-req.txt || true)"
+        " && (uv export --frozen --no-hashes --no-emit-project"
+        " --all-extras --all-groups -o /tmp/uv-req.txt"
+        " || uv export --frozen --no-hashes --no-emit-project"
+        " --all-extras -o /tmp/uv-req.txt"
+        " || uv export --frozen --no-hashes --no-emit-project"
+        " -o /tmp/uv-req.txt || true)"
+        " && (uv pip install --system -r /tmp/uv-req.txt || true)"
         " && uv pip install --system -e . || true"
     ),
     "poetry": (
@@ -119,8 +128,13 @@ _PY_INSTALL = {
         " && poetry install --no-interaction || true"
     ),
     "pipenv": "pip install pipenv && pipenv install --system --deploy || true",
-    "pip": "pip install -r {lockfile} && pip install -e . || true",
-    "bare": "pip install -e . || true",
+    # pip tolerates unknown extras (warns, proceeds), so speculatively
+    # requesting common test-extra names is safe and often decisive.
+    "pip": (
+        "pip install -r {lockfile}"
+        " && (pip install -e '.[test,tests,testing,dev]' || pip install -e . || true)"
+    ),
+    "bare": "pip install -e '.[test,tests,testing,dev]' || pip install -e . || true",
 }
 
 
@@ -162,7 +176,16 @@ class PythonEcosystem(Ecosystem):
 
     def install_command(self, spec: EnvSpec) -> str:
         install = _PY_INSTALL[spec.package_manager].format(lockfile=spec.lockfile)
-        return f"pip install --no-cache-dir pytest && {install}"
+        # `git`: dynamic-versioning build backends (setuptools-scm,
+        # hatch-vcs, uv-dynamic-versioning) need it at install time.
+        # `less`: CI runners ship it; pager-dependent suites (e.g. click)
+        # legitimately assume it exists. Slim base images have neither.
+        return (
+            "apt-get update && "
+            "apt-get install -y --no-install-recommends git less && "
+            "rm -rf /var/lib/apt/lists/* && "
+            f"pip install --no-cache-dir pytest && {install}"
+        )
 
     def fallback_test_command(self, workspace: Path) -> list[str]:
         for probe in ("tests", "test"):
@@ -171,9 +194,13 @@ class PythonEcosystem(Ecosystem):
         return ["python", "-m", "pytest"]
 
     def junit_wrap(self, command: list[str], junit_path: str) -> list[str]:
+        # no:cacheprovider - referee runs must not leave .pytest_cache
+        # droppings in the workspace (a "someone already ran the tests"
+        # tell for the Solver, and churn-stat noise).
+        extra = f"--junitxml={junit_path} -p no:cacheprovider"
         if command[:2] == ["sh", "-c"]:
-            return ["sh", "-c", f"{command[2]} --junitxml={junit_path}"]
-        return [*command, f"--junitxml={junit_path}"]
+            return ["sh", "-c", f"{command[2]} {extra}"]
+        return [*command, *extra.split()]
 
     def strip_ci_noise(self, cmd: str) -> str:
         return re.sub(r"--cov\S*", "", cmd).strip()

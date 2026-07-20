@@ -1,0 +1,21 @@
+[Unit]
+Description=Puppy Bench continuous repository prospector
+After=network-online.target postgresql.service docker.service
+Wants=network-online.target
+Requires=postgresql.service docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/puppy-bench
+EnvironmentFile=/etc/puppy-bench.env
+ExecStart=/opt/puppy-bench/.venv/bin/python scripts/catalog_worker.py --interval 900 --discover 30 --verify-budget 6
+Restart=always
+RestartSec=30
+User=root
+Group=root
+Nice=10
+CPUQuota=300%
+MemoryMax=6G
+
+[Install]
+WantedBy=multi-user.target

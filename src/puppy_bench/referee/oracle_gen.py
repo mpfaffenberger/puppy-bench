@@ -34,7 +34,9 @@ from puppy_bench.config import settings
 from puppy_bench.models import SabotageManifest, TaskInstance
 from puppy_bench.sandbox.test_runner import SuiteResult, quarantine_flaky, run_suite
 
-ORACLE_STAGE_DIR = ".puppy-bench-oracles"
+#: Bland name: staged into a throwaway workspace copy where the tree's own
+#: conftest/test code could list the cwd during referee runs.
+ORACLE_STAGE_DIR = ".tmp-tests"
 
 
 def oracle_dir(instance_id: str) -> Path:
@@ -75,7 +77,10 @@ def generate_manifest_guided(
     PR-derived strategy still applies). The agent runs with cwd at the
     workspace but writes the oracle OUTSIDE it, so nothing leaks in.
     """
-    out_file = oracle_dir(task.instance_id) / "test_oracle_manifest.py"
+    # resolve(): the agent runs with cwd at the WORKSPACE; a relative
+    # data_dir path in the prompt would make it write inside the workspace
+    # (leaking the oracle) while our exists() check looks harness-side.
+    out_file = (oracle_dir(task.instance_id) / "test_oracle_manifest.py").resolve()
     prompt = _GEN_PROMPT.format(
         bugs=json.dumps([b.model_dump(mode="json") for b in manifest.bugs], indent=2),
         issue=task.issue_text[:4000],
@@ -111,10 +116,27 @@ def pr_derived_oracles(
         src = clean_workspace / rel
         if not src.is_file() or "test" not in rel.lower() or not rel.endswith(".py"):
             continue
-        dest = dest_root / f"pr__{rel.replace('/', '__')}"
+        # "test_" prefix: pytest only collects test_*.py from directory
+        # args, and oracles are staged and run as a directory.
+        dest = dest_root / f"test_pr__{rel.replace('/', '__')}"
         shutil.copy(src, dest)
         out.append(dest)
+        _copy_nearest_conftest(clean_workspace, Path(rel), dest_root)
     return out
+
+
+def _copy_nearest_conftest(
+    clean_workspace: Path, rel: Path, dest_root: Path
+) -> None:
+    """Oracle files run from a staging dir, losing their original conftest
+    chain (fixtures like click's ``runner``). Bring the nearest one along."""
+    if (dest_root / "conftest.py").exists():
+        return
+    for parent in rel.parents:
+        candidate = clean_workspace / parent / "conftest.py"
+        if candidate.is_file():
+            shutil.copy(candidate, dest_root / "conftest.py")
+            return
 
 
 # -- strategy 3: differential harvest hook ---------------------------------

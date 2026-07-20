@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from puppy_bench.llm_proxy import ProxyUpstreams, create_proxy_app
 from puppy_bench.proxy_config import proxy_env
+from puppy_bench.proxy_models import ProxyModel, ProxyModelRegistry
 
 
 def test_proxy_env_has_role_specific_standard_provider_urls():
@@ -82,9 +83,60 @@ def test_anthropic_sse_bytes_are_not_rewritten():
     assert response.headers["content-type"].startswith("text/event-stream")
 
 
+def test_registry_lists_and_routes_model(monkeypatch):
+    monkeypatch.setenv("MODEL_KEY", "provider-secret")
+    registry = ProxyModelRegistry({
+        "bench-model": ProxyModel(
+            id="bench-model",
+            protocol="openai",
+            upstream_name="real-model",
+            endpoint="https://models.example/v1",
+            api_key="$MODEL_KEY",
+            context_length=999,
+        )
+    })
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://models.example/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer provider-secret"
+        assert json.loads(request.content)["model"] == "real-model"
+        return httpx.Response(200, json={"model": "real-model", "choices": []})
+
+    app = create_proxy_app(registry=registry, transport=httpx.MockTransport(upstream))
+    client = TestClient(app)
+    listed = client.get("/v1/models").json()["data"]
+    assert listed == [{
+        "id": "bench-model",
+        "object": "model",
+        "owned_by": "puppy-bench-proxy",
+        "protocol": "openai",
+        "context_length": 999,
+    }]
+    response = client.post(
+        "/solver/openai/v1/chat/completions",
+        headers={"authorization": "Bearer agent-placeholder"},
+        json={"model": "bench-model", "messages": []},
+    )
+    assert response.status_code == 200
+
+
+def test_registered_model_rejects_wrong_protocol():
+    registry = ProxyModelRegistry({
+        "openai-only": ProxyModel(
+            id="openai-only", protocol="openai", upstream_name="real", endpoint="https://x"
+        )
+    })
+    app = create_proxy_app(registry=registry)
+    response = TestClient(app).post(
+        "/solver/anthropic/v1/messages",
+        json={"model": "openai-only", "messages": []},
+    )
+    assert response.status_code == 400
+
+
 def test_health_check_never_touches_upstream():
     def explode(_: httpx.Request) -> httpx.Response:
         raise AssertionError("health check called upstream")
 
     app = create_proxy_app(transport=httpx.MockTransport(explode))
-    assert TestClient(app).get("/healthz").json() == {"ok": True}
+    assert TestClient(app).get("/healthz").json() == {"ok": True, "models": 0}
