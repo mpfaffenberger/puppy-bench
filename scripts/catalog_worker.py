@@ -53,7 +53,31 @@ def verify(candidate) -> tuple[bool, str, int]:
         shutil.rmtree(workspace, ignore_errors=True)
 
 
+def vet_pending(limit: int) -> None:
+    for candidate in pending_candidates(limit):
+        log(f"vetting {candidate.repo}#{candidate.pr_number}")
+        upsert_candidate(candidate, status="verifying")
+        ok, reason, tests = verify(candidate)
+        status = "good" if ok else "rejected"
+        upsert_candidate(
+            candidate, status=status, failure_reason=reason, baseline_tests=tests
+        )
+        upsert_repository(
+            candidate.repo,
+            stars=candidate.stars,
+            candidates_seen=1,
+            status=status,
+            failure_reason=reason,
+            baseline_tests=tests,
+        )
+        log(f"{status.upper()} {candidate.repo}#{candidate.pr_number}: {tests} tests")
+
+
 def cycle(token: str, *, discover_count: int, verify_budget: int) -> None:
+    # Drain known work first: after deploy/restart the public catalog should
+    # gain vetted PRs immediately, not wait behind minutes of GitHub mining.
+    vet_pending(verify_budget)
+
     repos = discover_repos(
         token,
         n=discover_count,
@@ -80,23 +104,6 @@ def cycle(token: str, *, discover_count: int, verify_budget: int) -> None:
             )
             log(f"mine ERROR {repo}: {exc}")
 
-    for candidate in pending_candidates(verify_budget):
-        log(f"vetting {candidate.repo}#{candidate.pr_number}")
-        upsert_candidate(candidate, status="verifying")
-        ok, reason, tests = verify(candidate)
-        status = "good" if ok else "rejected"
-        upsert_candidate(
-            candidate, status=status, failure_reason=reason, baseline_tests=tests
-        )
-        upsert_repository(
-            candidate.repo,
-            stars=candidate.stars,
-            candidates_seen=1,
-            status=status,
-            failure_reason=reason,
-            baseline_tests=tests,
-        )
-        log(f"{status.upper()} {candidate.repo}#{candidate.pr_number}: {tests} tests")
 
 
 def main() -> int:
