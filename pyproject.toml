@@ -34,9 +34,6 @@ dev = [
     "ruff>=0.5",
 ]
 
-[tool.uv.sources]
-code-puppy = { path = "../code_puppy", editable = true }
-
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
