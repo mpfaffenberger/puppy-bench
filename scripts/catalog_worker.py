@@ -25,7 +25,11 @@ from puppy_bench.catalog import (
 )
 from puppy_bench.config import settings
 from puppy_bench.sandbox.docker_env import build_image
-from puppy_bench.sandbox.test_runner import discover_test_command, snapshot_flake_check
+from puppy_bench.sandbox.test_runner import (
+    baseline_is_usable,
+    discover_test_command,
+    snapshot_flake_check,
+)
 from puppy_bench.sourcing.discovery import discover_repos
 from puppy_bench.sourcing.miner import Miner
 from puppy_bench.sourcing.snapshot import SnapshotBuilder
@@ -42,10 +46,18 @@ def verify(candidate) -> tuple[bool, str, int]:
         image = build_image(workspace)
         command = discover_test_command(workspace)
         quarantined, baseline = snapshot_flake_check(image, workspace, command)
-        ok = baseline.all_passing(quarantined)
-        reason = "" if ok else "; ".join(
-            r.message or r.test_id for r in baseline.records if not r.passed
-        )[:1000]
+        ok = baseline_is_usable(baseline, quarantined)
+        if ok:
+            reason = ""
+        elif baseline.exit_code == 0 and len(baseline.records) < settings.min_baseline_tests:
+            reason = (
+                f"insufficient real tests: {len(baseline.records)} "
+                f"< {settings.min_baseline_tests}"
+            )
+        else:
+            reason = "; ".join(
+                r.message or r.test_id for r in baseline.records if not r.passed
+            )[:1000]
         return ok, reason, len(baseline.records)
     except Exception as exc:  # noqa: BLE001 - queue item becomes a verdict
         return False, f"{type(exc).__name__}: {exc}"[:1000], 0

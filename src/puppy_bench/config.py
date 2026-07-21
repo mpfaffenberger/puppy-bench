@@ -56,8 +56,9 @@ class Settings(BaseSettings):
     self_mod_review_threshold_chars: int = 2000  # human approval above this
     self_mod_always_review: bool = False
 
-    # Flake quarantine
+    # Flake quarantine / catalog quality floor
     flake_check_runs: int = 3
+    min_baseline_tests: int = 10
 
 
 settings = Settings()

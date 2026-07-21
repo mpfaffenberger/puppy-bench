@@ -119,7 +119,11 @@ def verify_candidate(candidate: CandidatePR) -> tuple[bool, str, int]:
     Flake quarantine happens properly at batch time - one run is enough to
     answer 'can this repo produce instances at all?'."""
     from puppy_bench.sandbox.docker_env import build_image
-    from puppy_bench.sandbox.test_runner import discover_test_command, snapshot_flake_check
+    from puppy_bench.sandbox.test_runner import (
+        baseline_is_usable,
+        discover_test_command,
+        snapshot_flake_check,
+    )
     from puppy_bench.sourcing.snapshot import SnapshotBuilder
 
     task = SnapshotBuilder().build(candidate)
@@ -128,7 +132,7 @@ def verify_candidate(candidate: CandidatePR) -> tuple[bool, str, int]:
         image = build_image(workspace)
         command = discover_test_command(workspace)
         quarantined, baseline = snapshot_flake_check(image, workspace, command, runs=1)
-        ok = baseline.all_passing(quarantined)
+        ok = baseline_is_usable(baseline, quarantined)
         reason = "" if ok else "; ".join(
             r.message or r.test_id for r in baseline.records if not r.passed
         )[:300]

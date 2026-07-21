@@ -65,8 +65,14 @@ def discover_test_command(workspace: Path, language: str = "python") -> list[str
         for wf in sorted(ci_dir.glob("*.y*ml")):
             m = eco.test_line_re.search(wf.read_text(errors="ignore"))
             if m:
-                # strip CI-only noise like coverage upload flags
-                cmd = eco.strip_ci_noise(m.group(1).strip())
+                # GitHub expressions are meaningful only inside Actions;
+                # replaying `${{ matrix.args }}` literally produces bogus
+                # pytest paths/flags. Prefer the deterministic fallback.
+                raw = m.group(1).strip()
+                if "${{" in raw:
+                    continue
+                # strip CI-only noise and normalize package-manager wrappers
+                cmd = eco.strip_ci_noise(raw)
                 return ["sh", "-c", cmd]
     return eco.fallback_test_command(workspace)
 
@@ -139,6 +145,27 @@ def run_suite(
             )
         ]
     return SuiteResult(records=records, exit_code=result.exit_code, timed_out=result.timed_out)
+
+
+def baseline_is_usable(
+    result: SuiteResult,
+    quarantined: set[str] | frozenset[str] = frozenset(),
+    *,
+    min_tests: int | None = None,
+) -> bool:
+    """Quality floor for catalog/benchmark admission.
+
+    A synthesized ``suite::exit`` record is diagnostic compatibility, not
+    evidence of a useful test suite. Require real JUnit cases and enough of
+    them to support meaningful hidden-oracle work.
+    """
+    minimum = settings.min_baseline_tests if min_tests is None else min_tests
+    real_records = [r for r in result.records if r.test_id != "suite::exit"]
+    return (
+        result.exit_code == 0
+        and len(real_records) >= minimum
+        and result.all_passing(quarantined)
+    )
 
 
 # -- flakiness quarantine -------------------------------------------------

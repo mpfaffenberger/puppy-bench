@@ -70,6 +70,7 @@ from puppy_bench.referee.oracle_gen import (  # noqa: E402
 from puppy_bench.saboteur.driver import SaboteurDriver  # noqa: E402
 from puppy_bench.sandbox.docker_env import ContainerResult, build_image  # noqa: E402
 from puppy_bench.sandbox.test_runner import (  # noqa: E402
+    baseline_is_usable,
     discover_test_command,
     run_suite,
     snapshot_flake_check,
@@ -143,7 +144,7 @@ class RealExecutors:
             task.sandbox_image, workspace, task.test_command
         )
         task.quarantined_tests = sorted(quarantined)
-        if not baseline.all_passing(quarantined):
+        if not baseline_is_usable(baseline, quarantined):
             failing = sorted(baseline.failed_ids - quarantined)
             detail = "; ".join(
                 r.message for r in baseline.records if not r.passed and r.message

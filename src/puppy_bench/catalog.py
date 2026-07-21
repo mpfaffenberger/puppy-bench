@@ -165,10 +165,21 @@ def pending_candidates(limit: int = 10) -> list[CandidatePR]:
     """Oldest unverified candidates for the worker's deep-vet queue."""
     with connect() as conn:
         rows = conn.execute(
-            """SELECT candidate_json FROM pull_requests
-               WHERE status IN ('mined', 'verifying')
-               ORDER BY CASE status WHEN 'verifying' THEN 0 ELSE 1 END,
-                        first_seen_at LIMIT %s""",
+            """
+            SELECT candidate_json FROM (
+                SELECT DISTINCT ON (p.repo_full_name)
+                    p.candidate_json, p.first_seen_at
+                FROM pull_requests p
+                JOIN repositories r ON r.full_name = p.repo_full_name
+                WHERE p.status IN ('mined', 'verifying')
+                  AND r.status NOT IN ('rejected', 'error')
+                ORDER BY p.repo_full_name,
+                    CASE p.status WHEN 'verifying' THEN 0 ELSE 1 END,
+                    p.first_seen_at
+            ) diverse
+            ORDER BY first_seen_at
+            LIMIT %s
+            """,
             (limit,),
         ).fetchall()
     return [CandidatePR.model_validate(row["candidate_json"]) for row in rows]

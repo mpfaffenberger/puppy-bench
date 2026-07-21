@@ -6,6 +6,7 @@ from puppy_bench.sandbox.test_runner import (
     SuiteResult,
     TestRecord,
     _with_junit,
+    baseline_is_usable,
     discover_test_command,
     parse_junit,
     quarantine_flaky,
@@ -46,6 +47,23 @@ def test_discover_from_ci_workflow(tmp_path: Path):
     assert "pytest" in cmd[2] and "--cov" not in cmd[2]
 
 
+def test_discover_ignores_unresolved_actions_expressions(tmp_path: Path):
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (tmp_path / "tests").mkdir()
+    (wf / "ci.yml").write_text(
+        "steps:\n  - run: uv run pytest ${{ matrix.pytest_args }}\n"
+    )
+    assert discover_test_command(tmp_path) == ["python", "-m", "pytest", "tests"]
+
+
+def test_discover_normalizes_uv_run_pytest(tmp_path: Path):
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "ci.yml").write_text("steps:\n  - run: uv run pytest tests -q\n")
+    assert discover_test_command(tmp_path)[2] == "python -m pytest tests -q"
+
+
 def test_discover_falls_back_to_conventions(tmp_path: Path):
     (tmp_path / "tests").mkdir()
     assert discover_test_command(tmp_path) == ["python", "-m", "pytest", "tests"]
@@ -62,6 +80,16 @@ def test_with_junit_handles_both_command_shapes():
 
 def _suite(outcomes: dict[str, bool]) -> SuiteResult:
     return SuiteResult(records=[TestRecord(k, v) for k, v in outcomes.items()])
+
+
+def test_baseline_quality_rejects_synthetic_and_tiny_suites():
+    synthetic = SuiteResult(records=[TestRecord("suite::exit", True)], exit_code=0)
+    assert not baseline_is_usable(synthetic, min_tests=1)
+    tiny = _suite({"a": True})
+    assert not baseline_is_usable(tiny, min_tests=2)
+    assert baseline_is_usable(tiny, min_tests=1)
+    failed_exit = SuiteResult(records=[TestRecord("a", True)], exit_code=1)
+    assert not baseline_is_usable(failed_exit, min_tests=1)
 
 
 def test_quarantine_flaky_detects_flips_and_disappearances():

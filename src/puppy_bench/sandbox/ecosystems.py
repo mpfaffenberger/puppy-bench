@@ -203,7 +203,15 @@ class PythonEcosystem(Ecosystem):
         return [*command, *extra.split()]
 
     def strip_ci_noise(self, cmd: str) -> str:
-        return re.sub(r"--cov\S*", "", cmd).strip()
+        cmd = re.sub(r"--cov\S*", "", cmd).strip()
+        # Runtime package-manager wrappers create a fresh venv inside the
+        # test container, bypassing the dependencies deliberately installed
+        # into the image. Run pytest with the image's system Python instead.
+        return re.sub(
+            r"\b(?:uv|poetry|pipenv)\s+run\s+pytest\b",
+            "python -m pytest",
+            cmd,
+        )
 
 
 # -- Node / TypeScript ----------------------------------------------------

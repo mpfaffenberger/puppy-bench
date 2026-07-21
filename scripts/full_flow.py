@@ -64,6 +64,7 @@ from puppy_bench.referee.oracle_gen import (  # noqa: E402
 from puppy_bench.saboteur.driver import SaboteurDriver  # noqa: E402
 from puppy_bench.sandbox.docker_env import ContainerResult, build_image  # noqa: E402
 from puppy_bench.sandbox.test_runner import (  # noqa: E402
+    baseline_is_usable,
     discover_test_command,
     run_suite,
     snapshot_flake_check,
@@ -194,7 +195,7 @@ def main() -> int:
     log("baseline", f"{len(baseline.records)} tests, "
                     f"{len(baseline.failed_ids)} failing, "
                     f"{len(quarantined)} quarantined")
-    if not baseline.all_passing(quarantined):
+    if not baseline_is_usable(baseline, quarantined):
         sys.exit("clean-tree suite does not pass; pick another PR "
                  f"(failing: {sorted(baseline.failed_ids - quarantined)[:5]})")
 
