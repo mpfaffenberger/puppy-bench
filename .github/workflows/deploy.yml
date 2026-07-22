@@ -35,10 +35,18 @@ jobs:
 
       - name: Deploy
         run: |
-          ssh -i ~/.ssh/deploy -p 22337 root@208.73.139.2 '
-            set -e
-            if [ ! -d /opt/puppy-bench/.git ]; then
-              git clone https://github.com/mpfaffenberger/puppy-bench.git /opt/puppy-bench
+          for attempt in {1..8}; do
+            if ssh -o ConnectTimeout=15 -o ServerAliveInterval=10 \
+              -i ~/.ssh/deploy -p 22337 root@208.73.139.2 '
+                set -e
+                if [ ! -d /opt/puppy-bench/.git ]; then
+                  git clone https://github.com/mpfaffenberger/puppy-bench.git /opt/puppy-bench
+                fi
+                bash /opt/puppy-bench/deploy/deploy.sh
+              '; then
+              exit 0
             fi
-            bash /opt/puppy-bench/deploy/deploy.sh
-          '
+            echo "deploy attempt $attempt/8 failed; retrying in 30s"
+            sleep 30
+          done
+          exit 1
