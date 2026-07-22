@@ -252,6 +252,62 @@ def save_classification(
         )
 
 
+def agent_test_candidates(limit: int = 1) -> list[CandidatePR]:
+    """Recommended PRs rejected by deterministic vetting, oldest first."""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT candidate_json FROM pull_requests
+            WHERE classifier_status='recommended'
+              AND status='rejected'
+              AND agent_test_status IN ('pending','running')
+            ORDER BY CASE agent_test_status WHEN 'running' THEN 0 ELSE 1 END,
+                     utility_score DESC NULLS LAST,
+                     classified_at
+            LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+    return [CandidatePR.model_validate(row["candidate_json"]) for row in rows]
+
+
+def candidate_failure_reason(candidate: CandidatePR) -> str:
+    with connect() as conn:
+        row = conn.execute(
+            """SELECT failure_reason FROM pull_requests
+               WHERE repo_full_name=%s AND pr_number=%s""",
+            (candidate.repo, candidate.pr_number),
+        ).fetchone()
+    return row["failure_reason"] if row else ""
+
+
+def save_agent_test(
+    candidate: CandidatePR,
+    *,
+    status: str,
+    report: dict | None = None,
+    transcript: str = "",
+    model: str = "",
+) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            UPDATE pull_requests SET agent_test_status=%s,
+                agent_test_report=%s, agent_test_transcript=%s,
+                agent_test_model=%s,
+                agent_tested_at=CASE WHEN %s IN ('passed','failed','error')
+                                     THEN now() ELSE agent_tested_at END,
+                updated_at=now()
+            WHERE repo_full_name=%s AND pr_number=%s
+            """,
+            (
+                status, json.dumps(report) if report else None,
+                transcript[-200000:], model, status,
+                candidate.repo, candidate.pr_number,
+            ),
+        )
+
+
 def random_good_pr(seed: int | None = None) -> dict | None:
     """Seedable random selection without loading the whole table."""
     with connect() as conn:

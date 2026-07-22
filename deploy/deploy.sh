@@ -29,6 +29,8 @@ install -o root -g root -m 0644 \
 install -o root -g root -m 0644 \
   "$APP_DIR/deploy/puppy-bench-sommelier.service" /etc/systemd/system/
 install -o root -g root -m 0644 \
+  "$APP_DIR/deploy/puppy-bench-cellar.service" /etc/systemd/system/
+install -o root -g root -m 0644 \
   "$APP_DIR/deploy/nginx-puppy-bench.conf" /etc/nginx/snippets/puppy-bench.conf
 
 # Insert the include once, immediately before the HTTPS server's static
@@ -43,8 +45,8 @@ chown -R puppybench:puppybench "$APP_DIR/.puppy-bench"
 
 "$APP_DIR/.venv/bin/python" -c 'from puppy_bench.catalog import migrate; migrate()'
 systemctl daemon-reload
-systemctl enable puppy-bench-api puppy-bench-worker puppy-bench-sommelier
-systemctl restart puppy-bench-api puppy-bench-worker puppy-bench-sommelier
+systemctl enable puppy-bench-api puppy-bench-worker puppy-bench-sommelier puppy-bench-cellar
+systemctl restart puppy-bench-api puppy-bench-worker puppy-bench-sommelier puppy-bench-cellar
 nginx -t
 systemctl reload nginx
 
