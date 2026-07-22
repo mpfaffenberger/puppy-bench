@@ -1,0 +1,22 @@
+[Unit]
+Description=Puppy Bench Qwen PR Sommelier
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/puppy-bench
+EnvironmentFile=/etc/puppy-bench.env
+ExecStart=/opt/puppy-bench/.venv/bin/python scripts/sommelier_worker.py --batch-size 4 --interval 15
+Restart=always
+RestartSec=20
+User=puppybench
+Group=puppybench
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/puppy-bench/.puppy-bench
+
+[Install]
+WantedBy=multi-user.target

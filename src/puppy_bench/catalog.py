@@ -168,7 +168,8 @@ def pending_candidates(limit: int = 10) -> list[CandidatePR]:
             """
             SELECT candidate_json FROM (
                 SELECT DISTINCT ON (p.repo_full_name)
-                    p.candidate_json, p.first_seen_at
+                    p.candidate_json, p.first_seen_at,
+                    p.classifier_status, p.utility_score
                 FROM pull_requests p
                 JOIN repositories r ON r.full_name = p.repo_full_name
                 WHERE p.status IN ('mined', 'verifying')
@@ -177,12 +178,72 @@ def pending_candidates(limit: int = 10) -> list[CandidatePR]:
                     CASE p.status WHEN 'verifying' THEN 0 ELSE 1 END,
                     p.first_seen_at
             ) diverse
-            ORDER BY first_seen_at
+            ORDER BY
+                CASE classifier_status
+                    WHEN 'recommended' THEN 0
+                    WHEN 'pending' THEN 1
+                    ELSE 2
+                END,
+                utility_score DESC NULLS LAST,
+                first_seen_at
             LIMIT %s
             """,
             (limit,),
         ).fetchall()
     return [CandidatePR.model_validate(row["candidate_json"]) for row in rows]
+
+
+def classification_candidates(limit: int = 10) -> list[CandidatePR]:
+    """Diverse unclassified candidates, one per repository."""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT candidate_json FROM (
+                SELECT DISTINCT ON (repo_full_name)
+                    candidate_json, first_seen_at
+                FROM pull_requests
+                WHERE classifier_status IN ('pending', 'classifying')
+                  AND status = 'mined'
+                ORDER BY repo_full_name,
+                    CASE classifier_status WHEN 'classifying' THEN 0 ELSE 1 END,
+                    first_seen_at
+            ) diverse
+            ORDER BY first_seen_at LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+    return [CandidatePR.model_validate(row["candidate_json"]) for row in rows]
+
+
+def save_classification(
+    candidate: CandidatePR,
+    *,
+    status: str,
+    score: float | None = None,
+    classification: dict | None = None,
+    model: str = "",
+    prompt_version: str = "",
+    evidence_hash: str = "",
+) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            UPDATE pull_requests SET classifier_status=%s, utility_score=%s,
+                classification=%s, classifier_model=%s,
+                classifier_prompt_version=%s, classifier_input_hash=%s,
+                classified_at=CASE
+                    WHEN %s IN ('recommended','not_recommended','error') THEN now()
+                    ELSE classified_at END,
+                updated_at=now()
+            WHERE repo_full_name=%s AND pr_number=%s
+            """,
+            (
+                status, score,
+                json.dumps(classification) if classification else None,
+                model, prompt_version, evidence_hash, status,
+                candidate.repo, candidate.pr_number,
+            ),
+        )
 
 
 def random_good_pr(seed: int | None = None) -> dict | None:
