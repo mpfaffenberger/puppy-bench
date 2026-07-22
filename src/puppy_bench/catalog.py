@@ -175,6 +175,12 @@ def pending_candidates(limit: int = 10) -> list[CandidatePR]:
                 WHERE p.status IN ('mined', 'verifying')
                   AND r.status NOT IN ('rejected', 'error')
                 ORDER BY p.repo_full_name,
+                    CASE p.classifier_status
+                        WHEN 'recommended' THEN 0
+                        WHEN 'pending' THEN 1
+                        ELSE 2
+                    END,
+                    p.utility_score DESC NULLS LAST,
                     CASE p.status WHEN 'verifying' THEN 0 ELSE 1 END,
                     p.first_seen_at
             ) diverse
