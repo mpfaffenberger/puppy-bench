@@ -47,7 +47,9 @@ def verify(candidate) -> tuple[bool, str, int]:
     try:
         image = build_image(workspace)
         command = discover_test_command(workspace)
-        quarantined, baseline = snapshot_flake_check(image, workspace, command)
+        quarantined, baseline = snapshot_flake_check(
+            image, workspace, command, runs=settings.baseline_check_runs
+        )
         ok = baseline_is_usable(baseline, quarantined)
         if ok:
             reason = ""

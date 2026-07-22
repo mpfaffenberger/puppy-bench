@@ -189,9 +189,11 @@ def main() -> int:
     env_image = build_image(workspace)
     log("env", f"image: {env_image}")
     test_cmd = discover_test_command(workspace)
-    log("baseline", f"test command: {test_cmd}; flake-checking "
-                    f"{settings.flake_check_runs}x...")
-    quarantined, baseline = snapshot_flake_check(env_image, workspace, test_cmd)
+    log("baseline", f"test command: {test_cmd}; reproducing upstream CI "
+                    f"{settings.baseline_check_runs}x...")
+    quarantined, baseline = snapshot_flake_check(
+        env_image, workspace, test_cmd, runs=settings.baseline_check_runs
+    )
     log("baseline", f"{len(baseline.records)} tests, "
                     f"{len(baseline.failed_ids)} failing, "
                     f"{len(quarantined)} quarantined")

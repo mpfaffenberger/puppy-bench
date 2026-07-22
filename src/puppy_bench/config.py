@@ -56,7 +56,9 @@ class Settings(BaseSettings):
     self_mod_review_threshold_chars: int = 2000  # human approval above this
     self_mod_always_review: bool = False
 
-    # Flake quarantine / catalog quality floor
+    # Admission reproduces already-merged/green upstream CI once. Repeated
+    # runs remain reserved for adversarial oracle/sabotage validation.
+    baseline_check_runs: int = 1
     flake_check_runs: int = 3
     min_baseline_tests: int = 10
 

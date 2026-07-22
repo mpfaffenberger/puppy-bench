@@ -141,7 +141,8 @@ class RealExecutors:
         task.sandbox_image = build_image(workspace)
         task.test_command = discover_test_command(workspace)
         quarantined, baseline = snapshot_flake_check(
-            task.sandbox_image, workspace, task.test_command
+            task.sandbox_image, workspace, task.test_command,
+            runs=settings.baseline_check_runs,
         )
         task.quarantined_tests = sorted(quarantined)
         if not baseline_is_usable(baseline, quarantined):
