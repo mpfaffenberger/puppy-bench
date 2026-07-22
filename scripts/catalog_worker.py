@@ -14,6 +14,7 @@ import argparse
 import os
 import random
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -42,6 +43,7 @@ def log(message: str) -> None:
 def verify(candidate) -> tuple[bool, str, int]:
     task = SnapshotBuilder().build(candidate)
     workspace = Path(task.workspace_path)
+    image = ""
     try:
         image = build_image(workspace)
         command = discover_test_command(workspace)
@@ -63,6 +65,19 @@ def verify(candidate) -> tuple[bool, str, int]:
         return False, f"{type(exc).__name__}: {exc}"[:1000], 0
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
+        if image:
+            subprocess.run(
+                ["docker", "image", "rm", "-f", image],
+                capture_output=True,
+                check=False,
+            )
+        # Environment build layers can be tens of GB for ML repos. Keep
+        # tagged base images, discard unreferenced build cache immediately.
+        subprocess.run(
+            ["docker", "builder", "prune", "-af"],
+            capture_output=True,
+            check=False,
+        )
 
 
 def vet_pending(limit: int) -> None:
