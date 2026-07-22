@@ -124,6 +124,10 @@ def classify(
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0,
+            # Structured extraction does not benefit from burning thousands
+            # of hidden reasoning tokens before the JSON. Qwen supports this
+            # through its chat-template extension.
+            "chat_template_kwargs": {"enable_thinking": False},
             "max_tokens": 2048,
         },
         timeout=180,
